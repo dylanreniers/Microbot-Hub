@@ -18,10 +18,12 @@ import net.runelite.client.plugins.microbot.util.player.Rs2Pvp;
 import net.runelite.client.plugins.microbot.util.prayer.Rs2Prayer;
 import net.runelite.client.plugins.microbot.util.prayer.Rs2PrayerEnum;
 import net.runelite.client.plugins.microbot.util.walker.Rs2Walker;
+import org.slf4j.event.Level;
 
 import java.util.Comparator;
 import java.util.concurrent.TimeUnit;
 
+import static net.runelite.api.ItemID.DRAGON_BONES;
 import static net.runelite.api.NpcID.CHAOS_FANATIC;
 import static net.runelite.client.plugins.microbot.util.walker.Rs2Walker.walkTo;
 
@@ -34,6 +36,9 @@ public class ChaosAltarScript extends Script {
 
     private static final int CHAOS_ALTAR = 411;
 
+    static final String OUT_OF_AMULETS_MESSAGE = "Chaos Altar stopped: out of burning amulets. Bank more burning amulets, then start Chaos Altar again.";
+    static final String OUT_OF_BONES_MESSAGE = "Chaos Altar stopped: out of dragon bones. Bank more dragon bones, then start Chaos Altar again.";
+
     private ChaosAltarConfig config;
     private boolean autoRetaliate = false;
 
@@ -42,7 +47,6 @@ public class ChaosAltarScript extends Script {
     public static boolean didWeDie = false;
 
     public boolean run(ChaosAltarConfig config, ChaosAltarPlugin plugin) {
-        this.config = config;
         Microbot.enableAutoRunOn = false;
         mainScheduledFuture = scheduledExecutorService.scheduleWithFixedDelay(() -> {
             try {
@@ -191,10 +195,18 @@ public class ChaosAltarScript extends Script {
         }
     }
 
-    private void handleBanking() {
-        final int boneId = config.boneType().getItemId();
-        final String boneName = config.boneType().getItemName();
+    void stopForMissingSupply(String message) {
+        if (Rs2Bank.isOpen()) {
+            Rs2Bank.closeBank();
+        }
+        Microbot.log(message, Level.WARN);
+        Microbot.status = message;
+        shutdown();
+        Microbot.stopPlugin(ChaosAltarPlugin.class);
+        Microbot.showMessage(message);
+    }
 
+    void handleBanking() {
         if (Rs2Inventory.contains(Rs2ItemModel.matches(false, "Burning amulet"))) {
             Rs2Inventory.wear("Burning amulet");
         }
@@ -210,30 +222,27 @@ public class ChaosAltarScript extends Script {
         log.info("Depositing All");
         Rs2Bank.depositAll();
 
-        if (!Rs2Bank.hasItem(boneId)) {
-            Microbot.log("NO " + boneName.toUpperCase() + ", SHUTTING DOWN");
-            shutdown();
-            return;
-        }
-
-        if (!Rs2Bank.hasBankItem("Burning Amulet")) {
-            Microbot.log("NO BURNING AMULET, SHUTTING DOWN");
-            shutdown();
+        if (!Rs2Bank.hasItem(DRAGON_BONES)) {
+            stopForMissingSupply(OUT_OF_BONES_MESSAGE);
             return;
         }
 
         // If amulet not equipped or in inventory
         if (!hasBurningAmulet()) {
+            if (!Rs2Bank.hasBankItem("Burning Amulet")) {
+                stopForMissingSupply(OUT_OF_AMULETS_MESSAGE);
+                return;
+            }
             sleep(400);
             Microbot.log("Withdrawing burning amulet");
             Rs2Bank.withdrawAndEquip("burning amulet");
             Rs2Inventory.waitForInventoryChanges(2000);
         }
 
-        // If no bones in inventory, withdraw all
-        if (!Rs2Inventory.contains(boneId)) {
+        // If no bones in inventory, withdraw 28
+        if (!Rs2Inventory.contains(DRAGON_BONES)) {
             log.info("Withdrawing bones");
-            Rs2Bank.withdrawAll(boneId);
+            Rs2Bank.withdrawAll(DRAGON_BONES);
             Rs2Inventory.waitForInventoryChanges(2000);
         }
 
@@ -247,7 +256,7 @@ public class ChaosAltarScript extends Script {
         return Rs2Inventory.contains(x -> x != null && x.getName().contains("Burning amulet")) || Rs2Equipment.isWearing("Burning amulet", false);
     }
 
-    private State determineState() {
+    State determineState() {
         final int boneCount = Rs2Inventory.getBones().size();
         final boolean inWilderness = Rs2Pvp.isInWilderness();
         final boolean hasBones = boneCount > 4;
@@ -256,22 +265,28 @@ public class ChaosAltarScript extends Script {
 
         if (didWeDie) {
             didWeDie = false;
-            Microbot.log("We died! Going to the bank...");
-            return State.BANK;
+            if (!hasBones || !hasBurningAmulet()) {
+                Microbot.log("We died! Going to the bank...");
+                return State.BANK;
+            }
         }
         if (!inWilderness && !hasBones) {
             return State.BANK;
         }
-        if (!inWilderness) {
+        if (!inWilderness && hasBones) {
             return State.TELEPORT_TO_WILDERNESS;
         }
-        if (hasAnyBones && !atAltar) {
+        if (inWilderness && hasAnyBones && !atAltar) {
             return State.WALK_TO_ALTAR;
         }
-        if (hasAnyBones) {
+        if (inWilderness && hasAnyBones && atAltar) {
             return State.OFFER_BONES;
         }
-        return State.DIE_TO_NPC;
+        if (inWilderness && !hasAnyBones) {
+            return State.DIE_TO_NPC;
+        }
+
+        return State.UNKNOWN;
     }
 
     @Override

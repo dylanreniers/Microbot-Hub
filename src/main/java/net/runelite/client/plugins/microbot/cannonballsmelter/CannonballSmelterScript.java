@@ -126,11 +126,11 @@ public class CannonballSmelterScript extends Script {
     }
 
     public void bank() {
-        if (!hasBalls() || hasBars()) return;
-
+        if (hasBars()) return;
+    
         Microbot.status = "Banking...";
         int attempts = 0;
-
+    
         while (!Rs2Bank.isOpen() && attempts++ < 10) {
             if (!isRunning()) break;
 
@@ -143,17 +143,17 @@ public class CannonballSmelterScript extends Script {
 
             sleep(300, 600);
         }
-
+    
         if (Rs2Bank.isOpen() && !Rs2Bank.hasItem(ItemID.STEEL_BAR)) {
             Microbot.showMessage("No steel bars in bank. Halting.");
             sleep(3000, 5000);
             shutdown();
             return;
         }
-
+    
         Rs2Bank.withdrawAll(ItemID.STEEL_BAR);
         sleepUntil(this::hasBars);
-
+    
         if (hasBars()) {
             Rs2Keyboard.keyPress(KeyEvent.VK_ESCAPE);
         } else {
@@ -161,7 +161,7 @@ public class CannonballSmelterScript extends Script {
             shutdown();
         }
     }
-
+    
 
     public void getMould() {
         if(!Rs2Inventory.hasItem("ammo mould") && !Rs2Inventory.hasItem("double ammo mould")) {
@@ -180,6 +180,12 @@ public class CannonballSmelterScript extends Script {
                 Microbot.showMessage("Could not find ammo mould or double ammo mould in bank, exiting...");
                 sleep(3000, 5000);
                 shutdown();
+                return;
+            }
+
+            if (Rs2Bank.isOpen() && Rs2Inventory.isFull()) {
+                Rs2Bank.depositAll();
+                sleepUntil(() -> !Rs2Inventory.isFull(), 5000);
             }
 
             if(Rs2Bank.hasItem("double ammo mould")) {
@@ -195,6 +201,7 @@ public class CannonballSmelterScript extends Script {
             Microbot.showMessage("Can't find Steel bars in bank, exiting...");
             sleep(3000,5000);
             shutdown();
+            return;
         }
         Rs2Bank.withdrawAll(ItemID.STEEL_BAR);
         sleepUntil(() -> Rs2Inventory.hasItem(ItemID.STEEL_BAR));
@@ -224,7 +231,7 @@ public class CannonballSmelterScript extends Script {
         Rs2AntibanSettings.dynamicIntensity = true;
         Rs2AntibanSettings.dynamicActivity = false;
         Rs2AntibanSettings.devDebug = false;
-        //Rs2AntibanSettings.takeMicroBreaks = true;
+        Rs2AntibanSettings.takeMicroBreaks = true;
         Rs2AntibanSettings.playSchedule = false;
         Rs2AntibanSettings.universalAntiban = false;
         Rs2AntibanSettings.microBreakDurationLow = 2;
