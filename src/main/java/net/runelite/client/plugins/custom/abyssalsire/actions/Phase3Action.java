@@ -11,7 +11,7 @@ import java.util.Set;
  * {@link PrayerAction}) and dodge the miasma / explosion:
  *
  * <ul>
- *   <li><b>Explosion knockback</b> (player animation 1816, latched as {@code exploding}): spam-click
+ *   <li><b>Explosion knockback</b> (player animation 1816, latched as {@code exploding}): walk
  *       to the escape tile {@link SireConstants#PHASE3_ESCAPE_A} — or {@link SireConstants#PHASE3_ESCAPE_B}
  *       if a pool is on A — and hold fire until the Sire recovers (id 5908 clears {@code exploding}).</li>
  *   <li><b>Miasma pool</b> otherwise: toggle between {@link SireConstants#PHASE3_TILE_A} and
@@ -46,21 +46,25 @@ public class Phase3Action implements SireAction {
 
         // 1) Explosion knockback: run to the escape tile and hold fire until the Sire recovers.
         if (ctx.isExploding()) {
-            log.info("[sire] explosion dodge activated");
-            WorldPoint escape = SireHelpers.miasmaOn(pools, SireConstants.PHASE3_ESCAPE_A)
-                    ? SireConstants.PHASE3_ESCAPE_B
-                    : SireConstants.PHASE3_ESCAPE_A;
-            boolean arrived = SireHelpers.spamWalkTo(escape);
+            WorldPoint escape = SireHelpers.explosionEscapeTile(pools);
+            boolean arrived = SireHelpers.walkOnce(ctx, escape);
+            log.info("[sire] explosion escape -> {} (pos={}, hp={}, arrived={})",
+                    escape, SireHelpers.playerLocation(), SireHelpers.hp(), arrived);
             ctx.setAttackAfterMove(true); // re-attack once we recover; we've moved off the Sire
             return arrived ? "explosion-wait-recover" : "explosion-run";
         }
 
         // 2) Miasma dance (checked BEFORE the gear gate — a dodge must never wait on a gear swap): move
-        // only when a pool spawns underneath us, and spam-walk to a CLEAR dance tile so we never step into
+        // only when a pool spawns underneath us, and walk to a CLEAR dance tile so we never step into
         // another pool (pools spawn frequently in phase 3). Prefer the opposite tile; fall back to
-        // whichever of A/B is clear. Spam-walking (even while moving) reacts as fast as possible.
+        // whichever of A/B is clear. One click per target (walkOnce) — re-clicking every tick fought the
+        // instant dodge and the attack clicks.
         if (SireHelpers.miasmaOn(pools, SireHelpers.playerLocation())) {
-            SireHelpers.spamWalkTo(safeDanceTile(pools));
+            WorldPoint dance = safeDanceTile(pools);
+            if (!dance.equals(ctx.getLastWalkTarget())) {
+                log.info("[sire] phase 3 miasma dodge -> {} (hp={})", dance, SireHelpers.hp());
+            }
+            SireHelpers.walkOnce(ctx, dance);
             ctx.setAttackAfterMove(true); // re-attack once we arrive; the walk broke the interaction
             return "miasma-dodge";
         }

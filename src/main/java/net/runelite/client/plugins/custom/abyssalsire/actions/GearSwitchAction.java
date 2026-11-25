@@ -12,10 +12,15 @@ import net.runelite.client.plugins.microbot.util.player.Rs2Player;
  * {@code wearEquipment()} equips the mismatched pieces per call.
  *
  * <p>Before a kill starts, the swap is HELD until the pre-kill eat is done (EatAction, order 100):
- * eating first heals and frees inventory slots so the gear swap always has room.
+ * eating first heals and frees inventory slots so the gear swap always has room. If the inventory is
+ * still full (we arrive at full HP from the Ornate pool, so nothing gets eaten), it scatters Abyssal ashes
+ * or eats a karambwan to free one slot before swapping.
  */
 @Slf4j
 public class GearSwitchAction implements SireAction {
+
+    private static final String ABYSSAL_ASHES = "Abyssal ashes";
+    private static final String KARAMBWAN = "Cooked karambwan";
 
     @Override
     public int order() {
@@ -40,10 +45,35 @@ public class GearSwitchAction implements SireAction {
 
     @Override
     public Object execute(SireState state) {
-        Rs2InventorySetup setup = SireHelpers.desiredSetup(state.context());
-        log.info("[sire] equipping {} setup", state.context().getPhase() == SirePhase.PHASE1 ? "range" : "melee");
+        SireContext ctx = state.context();
+        Rs2InventorySetup setup = SireHelpers.desiredSetup(ctx);
+        // The Ornate pool leaves us at full HP, so the pre-kill eat no longer frees a slot — and a full
+        // inventory can't take the item a swap unequips (e.g. the melee weapon + defender coming off for
+        // the range weapon). Free one slot first, then equip next tick.
+        if (Rs2Inventory.isFull()) {
+            return freeSlot(ctx);
+        }
+        log.info("[sire] equipping {} setup", ctx.getPhase() == SirePhase.PHASE1 ? "range" : "melee");
         setup.wearEquipment();
         return setup.doesEquipmentMatch();
+    }
+
+    /** Scatter Abyssal ashes, or else eat a karambwan, to make room for the gear swap. */
+    private boolean freeSlot(SireContext ctx) {
+        if (Rs2Inventory.hasItem(ABYSSAL_ASHES)) {
+            log.info("[sire] inventory full — scattering {} to make room for the gear swap", ABYSSAL_ASHES);
+            Rs2Inventory.interact(ABYSSAL_ASHES, "Scatter");
+        } else if (Rs2Inventory.hasItem(KARAMBWAN)) {
+            log.info("[sire] inventory full — eating a karambwan to make room for the gear swap");
+            Rs2Inventory.interact(KARAMBWAN, "Eat");
+            ctx.setLastEatMs(System.currentTimeMillis());
+        } else {
+            log.warn("[sire] inventory full and no {} or {} to free a slot — gear swap may fail",
+                    ABYSSAL_ASHES, KARAMBWAN);
+            return false;
+        }
+        Rs2Inventory.waitForInventoryChanges(1_800);
+        return false; // equip on the next tick, now that there's room
     }
 
     /** True while, before a kill, we still need to (and can) eat up to the start-kill HP threshold. */

@@ -4,6 +4,7 @@ import lombok.extern.slf4j.Slf4j;
 import net.runelite.api.coords.WorldPoint;
 import net.runelite.client.plugins.custom.abyssalsire.actions.SireAction;
 import net.runelite.client.plugins.custom.abyssalsire.actions.SireContext;
+import net.runelite.client.plugins.custom.abyssalsire.actions.SireHelpers;
 import net.runelite.client.plugins.custom.abyssalsire.actions.SirePhase;
 import net.runelite.client.plugins.custom.abyssalsire.actions.SireState;
 import net.runelite.client.plugins.custom.abyssalsire.constants.SireConstants;
@@ -14,7 +15,6 @@ import net.runelite.client.plugins.microbot.api.npc.models.Rs2NpcModel;
 import net.runelite.client.plugins.microbot.util.Rs2InventorySetup;
 import net.runelite.client.plugins.microbot.util.player.Rs2Player;
 import net.runelite.client.plugins.microbot.util.prayer.Rs2Prayer;
-import net.runelite.client.plugins.microbot.util.walker.Rs2Walker;
 
 import javax.inject.Inject;
 
@@ -70,7 +70,10 @@ public class AbyssalSireScript extends ActionScript<SireState> {
         context.setLootMinValue(config.lootMinValue());
         context.setHopEnabled(config.hopIfPlayerPresent());
         context.setRestockEnabled(config.restockBetweenKills());
+        context.setMinFood(config.minFood());
+        context.setMinPrayerDoses(config.minPrayerDoses());
         context.setStartKillMinHpPercent(config.startKillMinHpPercent());
+        context.setPhase3EatPercent(config.phase3EatPercent());
         context.setSpecEnabled(config.useSpecialAttacks());
         context.setSpecCostPercent(config.specAttackCostPercent());
         context.reset();
@@ -234,7 +237,7 @@ public class AbyssalSireScript extends ActionScript<SireState> {
 
     /** The player was knocked back by the explosion (animation 1816): run to the escape tile. */
     public void onExplosionKnockback() {
-        log.info("[sire] explosion detected");
+        log.info("[sire] explosion detected (pos={}, hp={})", Rs2Player.getWorldLocation(), SireHelpers.hp());
         context.setExploding(true);
     }
 
@@ -269,14 +272,17 @@ public class AbyssalSireScript extends ActionScript<SireState> {
         if (phase != SirePhase.PHASE2 && phase != SirePhase.PHASE3) {
             return;
         }
+        if (context.isExploding()) {
+            return; // the explosion escape owns movement (it already avoids a pooled escape tile)
+        }
         WorldPoint me = Rs2Player.getWorldLocation();
         if (me == null || poolTile == null || !me.equals(poolTile)) {
             return; // only react when the pool lands directly under us
         }
         WorldPoint safe = safeDodgeTile(phase, me);
         if (safe != null && !safe.equals(me)) {
-            log.info("[sire] miasma under us at {} — immediate dodge to {}", me, safe);
-            Rs2Walker.walkFastCanvas(safe, true);
+            log.info("[sire] miasma under us at {} — immediate dodge to {} (hp={})", me, safe, SireHelpers.hp());
+            SireHelpers.walkOnce(context, safe);
             context.setAttackAfterMove(true); // the walk broke the interaction; re-attack on arrival
         }
     }

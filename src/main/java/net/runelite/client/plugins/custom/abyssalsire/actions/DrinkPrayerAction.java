@@ -19,6 +19,9 @@ public class DrinkPrayerAction implements SireAction {
 
     @Override
     public boolean needsExecution(SireState state) {
+        if (SireHelpers.escapingExplosion(state.context())) {
+            return false; // a drink click would cancel the escape walk; drink once we're on the escape tile
+        }
         return Rs2Player.getPrayerPercentage() <= state.context().getPrayerPercent();
     }
 

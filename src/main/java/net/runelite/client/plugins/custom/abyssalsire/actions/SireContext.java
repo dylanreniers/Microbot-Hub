@@ -32,8 +32,11 @@ public class SireContext {
     private int lootMinValue;
     private boolean hopEnabled;
     private boolean restockEnabled;
+    private int minFood;
+    private int minPrayerDoses;
     /** Minimum HP% to top up to before starting a kill. */
     private int startKillMinHpPercent;
+    private int phase3EatPercent;
     /** Whether to dump special attacks at the start of phase 2, and the per-spec energy cost (%). */
     private boolean specEnabled;
     private int specCostPercent;
@@ -103,6 +106,10 @@ public class SireContext {
     /** Set when the player is knocked back by the explosion (animation 1816); cleared once the Sire
      *  recovers (id 5908). While set we run to the escape tile and hold fire. */
     private volatile boolean exploding;
+    /** Where the last phase-2/3 dodge/escape walk was sent, and when — so we click once and let the walk
+     *  run instead of re-clicking every tick (see {@link SireHelpers#walkOnce}). */
+    private volatile WorldPoint lastWalkTarget;
+    private volatile long lastWalkMs;
 
     /** Cooldown gate so we don't re-drink antipoison every tick while the varbit is still updating. */
     private volatile long nextAntipoisonMs;
@@ -136,6 +143,8 @@ public class SireContext {
         specsDone = false;
         specStartMs = 0;
         exploding = false;
+        lastWalkTarget = null;
+        lastWalkMs = 0;
         nextAntipoisonMs = 0;
         lastEatMs = 0;
         lootDeadlineMs = 0;

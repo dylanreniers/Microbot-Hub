@@ -1,15 +1,27 @@
 package net.runelite.client.plugins.custom.abyssalsire.actions;
 
+import lombok.extern.slf4j.Slf4j;
 import net.runelite.api.Actor;
+import net.runelite.api.Client;
+import net.runelite.api.NPC;
+import net.runelite.api.Perspective;
+import net.runelite.api.MenuAction;
+import net.runelite.api.WorldView;
+import net.runelite.api.coords.LocalPoint;
+import net.runelite.api.Skill;
 import net.runelite.api.coords.WorldPoint;
 import net.runelite.client.plugins.custom.abyssalsire.constants.SireConstants;
 import net.runelite.client.plugins.microbot.Microbot;
 import net.runelite.client.plugins.microbot.util.Rs2InventorySetup;
 import net.runelite.client.plugins.microbot.util.inventory.Rs2Inventory;
+import net.runelite.client.plugins.microbot.util.menu.NewMenuEntry;
 import net.runelite.client.plugins.microbot.util.player.Rs2Player;
 import net.runelite.client.plugins.microbot.util.poh.PohTeleports;
 import net.runelite.client.plugins.microbot.util.walker.Rs2Walker;
 
+import java.awt.Polygon;
+import java.awt.Rectangle;
+import java.awt.Shape;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.Set;
@@ -19,7 +31,8 @@ import static net.runelite.client.plugins.microbot.util.Global.sleepUntil;
 
 /** Stateless combat/query helpers shared by more than one Abyssal Sire action. Single-use helpers
  *  live as private methods in the action that needs them. */
-final class SireHelpers {
+@Slf4j
+public final class SireHelpers {
 
     private static final String HOUSE_TABLET = "Teleport to House";
     private static final int TELEPORT_TIMEOUT_MS = 20_000;
@@ -151,10 +164,123 @@ final class SireHelpers {
             return false;
         }
         if (!Rs2Player.isMoving()) {
-            Rs2Walker.walkFastCanvas(tile, true);
+            dodgeClick(tile);
             return true;
         }
         return false;
+    }
+
+    /** Re-click a pending dodge/escape walk only after this long without moving (a missed click). */
+    private static final long WALK_RECLICK_MS = 900;
+
+    /**
+     * Click to walk to {@code tile} once and let the walk run: re-clicks only for a NEW target, or when
+     * the last click to this tile apparently missed (not moving, {@value #WALK_RECLICK_MS}ms on). Replaces
+     * per-tick spam-clicking in phase 3, where the repeated walk + attack clicks fought each other.
+     * Safe to call from the client thread. Returns true once we're on the tile.
+     */
+    public static boolean walkOnce(SireContext ctx, WorldPoint tile) {
+        if (atTile(tile)) {
+            return true;
+        }
+        long now = System.currentTimeMillis();
+        boolean sameTarget = tile.equals(ctx.getLastWalkTarget());
+        if (sameTarget && (Rs2Player.isMoving() || now - ctx.getLastWalkMs() < WALK_RECLICK_MS)) {
+            return false; // already on our way there
+        }
+        ctx.setLastWalkTarget(tile);
+        ctx.setLastWalkMs(now);
+        dodgeClick(tile);
+        return false;
+    }
+
+    /**
+     * Click ONCE to walk to a dodge tile. Not {@code Rs2Walker.walkFastCanvas}: it polls to confirm the walk
+     * started, a 2-tile dodge finishes before that poll so it reads as "missed", and it then clicks AGAIN on
+     * the minimap (less precise) — one dodge became two clicks, and during the explosion that sent us a
+     * step toward the Sire. Here: one quick "Walk here" at the tile centre, like the CG dodge. If an NPC
+     * model (the Sire, a tentacle) covers the tile, a missed menu swap would run its "Attack" and walk us
+     * under the Sire, so use a single minimap click instead (always a walk).
+     */
+    static void dodgeClick(WorldPoint tile) {
+        DodgeTarget target = Microbot.getClientThread().runOnClientThreadOptional(() -> dodgeTarget(tile))
+                .orElse(null);
+        if (target == null || target.covered) {
+            if (target != null) {
+                log.info("[sire] dodge tile {} is under an NPC model — walked via the minimap", tile);
+            }
+            Rs2Walker.walkMiniMap(tile);
+            return;
+        }
+        NewMenuEntry entry = new NewMenuEntry()
+                .param0(target.x)
+                .param1(target.y)
+                .type(MenuAction.WALK)
+                .identifier(0)
+                .itemId(-1)
+                .option("Walk here");
+        Microbot.doInvokeQuick(entry, new Rectangle(target.x, target.y, 1, 1));
+    }
+
+    private static final class DodgeTarget {
+        final int x;
+        final int y;
+        final boolean covered;
+
+        DodgeTarget(int x, int y, boolean covered) {
+            this.x = x;
+            this.y = y;
+            this.covered = covered;
+        }
+    }
+
+    /** The tile's on-screen centre and whether an NPC model covers it, or null if it's off screen.
+     *  Client thread only. */
+    private static DodgeTarget dodgeTarget(WorldPoint tile) {
+        Client client = Microbot.getClient();
+        WorldView view = client.getTopLevelWorldView();
+        LocalPoint local = LocalPoint.fromWorld(view, tile);
+        if (local == null) {
+            return null;
+        }
+        Polygon poly = Perspective.getCanvasTilePoly(client, local);
+        if (poly == null || poly.npoints != 4) {
+            return null;
+        }
+        int cx = (poly.xpoints[0] + poly.xpoints[1] + poly.xpoints[2] + poly.xpoints[3]) / 4;
+        int cy = (poly.ypoints[0] + poly.ypoints[1] + poly.ypoints[2] + poly.ypoints[3]) / 4;
+        Rectangle viewport = new Rectangle(client.getViewportXOffset(), client.getViewportYOffset(),
+                client.getViewportWidth(), client.getViewportHeight());
+        if (!viewport.contains(cx, cy)) {
+            return null;
+        }
+        for (NPC npc : view.npcs()) {
+            Shape hull = npc.getConvexHull();
+            if (hull != null && hull.contains(cx, cy)) {
+                return new DodgeTarget(cx, cy, true);
+            }
+        }
+        return new DodgeTarget(cx, cy, false);
+    }
+
+    /** The explosion escape tile: A, or B if a pool is on A. */
+    static WorldPoint explosionEscapeTile(Set<WorldPoint> pools) {
+        return miasmaOn(pools, SireConstants.PHASE3_ESCAPE_A)
+                ? SireConstants.PHASE3_ESCAPE_B
+                : SireConstants.PHASE3_ESCAPE_A;
+    }
+
+    /** True while running from the explosion and not yet on an escape tile — consumable clicks must wait
+     *  so they can't cancel the escape walk in the same click pass. */
+    static boolean escapingExplosion(SireContext ctx) {
+        return ctx.isExploding()
+                && !atTile(SireConstants.PHASE3_ESCAPE_A)
+                && !atTile(SireConstants.PHASE3_ESCAPE_B);
+    }
+
+    /** "current/max" hitpoints, for dodge/explosion logs. */
+    public static String hp() {
+        return Rs2Player.getBoostedSkillLevel(Skill.HITPOINTS) + "/" + Rs2Player.getRealSkillLevel(Skill.HITPOINTS);
     }
 
     /** Walk toward {@code tile} every tick, even while already moving — a "spam click" for urgent dodges
@@ -163,7 +289,7 @@ final class SireHelpers {
         if (atTile(tile)) {
             return true;
         }
-        Rs2Walker.walkFastCanvas(tile, true);
+        dodgeClick(tile);
         return false;
     }
 }

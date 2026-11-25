@@ -20,7 +20,8 @@ import static net.runelite.client.plugins.microbot.util.Global.sleep;
 import static net.runelite.client.plugins.microbot.util.Global.sleepUntil;
 
 /**
- * BANKING phase: restock the banking setup, top up food/prayer, then hand off to travel. Only runs
+ * BANKING phase: restock the banking setup, then hand off to travel. HP/prayer were already restored
+ * at the house's Ornate pool by {@link RetreatAction}; food/prayer top-up is only a fallback. Only runs
  * while the run is in {@link State#BANKING}.
  *
  * <p>Restock mirrors the Zulrah script's proven approach and deliberately avoids
@@ -111,7 +112,8 @@ public class BankingAction implements GorillaAction {
                     Rs2Inventory.waitForInventoryChanges(1800);
                 }
 
-                // 5. Heal / restore before travelling.
+                // 5. Heal / restore before travelling. Normally a no-op: the retreat already drank from the
+                //    Ornate pool, so HP/prayer are full. Only eats/drinks if the house trip was skipped.
                 topUpBeforeTravel(config);
 
                 // 5b. Restoring at the bank leaves junk that isn't in the setup: drinking turns a full
@@ -180,7 +182,8 @@ public class BankingAction implements GorillaAction {
         return -1;
     }
 
-    /** Eat to a safe HP and top prayer up before the trip; bounded so it can't loop forever. */
+    /** Fallback when the pool wasn't used: eat to a safe HP and top prayer up before the trip; bounded so
+     *  it can't loop forever. */
     private static void topUpBeforeTravel(CustomDemonicGorillaConfig config) {
         for (int i = 0; i < 6; i++) {
             boolean ate = Rs2Player.eatAt(80);

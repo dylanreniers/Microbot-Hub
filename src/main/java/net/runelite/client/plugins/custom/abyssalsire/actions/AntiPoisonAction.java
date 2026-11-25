@@ -41,6 +41,9 @@ public class AntiPoisonAction implements SireAction {
         if (ctx.getPhase() == SirePhase.IDLE || ctx.getPhase() == SirePhase.DEAD) {
             return false;
         }
+        if (SireHelpers.escapingExplosion(ctx)) {
+            return false; // don't cancel the escape walk with a drink click
+        }
         if (System.currentTimeMillis() < ctx.getNextAntipoisonMs()) {
             return false;
         }

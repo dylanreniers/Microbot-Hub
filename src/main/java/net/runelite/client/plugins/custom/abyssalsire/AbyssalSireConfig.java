@@ -96,6 +96,19 @@ public interface AbyssalSireConfig extends Config {
         return 85;
     }
 
+    @Range(min = 1, max = 99)
+    @ConfigItem(
+            keyName = "phase3EatPercent",
+            name = "Phase 3 eat at HP %",
+            description = "In phase 3 (miasma pools + explosion), eat when health falls to or below this "
+                    + "percentage. Kept high so the explosion can't finish you off.",
+            section = combatSection,
+            position = 6
+    )
+    default int phase3EatPercent() {
+        return 70;
+    }
+
     @ConfigItem(
             keyName = "useSpecialAttacks",
             name = "Special attacks at phase 2",
@@ -152,15 +165,42 @@ public interface AbyssalSireConfig extends Config {
     @ConfigItem(
             keyName = "restockBetweenKills",
             name = "Restock between kills",
-            description = "After looting, teleport home (house tablet). If eating to full would leave fewer "
-                    + "than 3 food, take the POH portal to the Grand Exchange and restock the RANGE setup; "
-                    + "otherwise just restore at the pool. Then fairy ring (last-destination = DIP) back and "
-                    + "walk to the spot. Requires a POH with a pool of Rejuvenation, a fairy ring (last code "
-                    + "DIP) and a portal set to the Grand Exchange, plus a house tablet in the setup.",
+            description = "After looting, teleport home (house tablet). If supplies are low (see below), take "
+                    + "the POH portal to the Grand Exchange and restock the RANGE setup, then tablet home. "
+                    + "Drink from the Ornate pool of Rejuvenation, then fairy ring (last-destination = DIP) "
+                    + "back and walk to the spot. Requires a POH with an Ornate pool of Rejuvenation, a fairy "
+                    + "ring (last code DIP) and a portal set to the Grand Exchange, plus a house tablet in the "
+                    + "setup.",
             section = restockSection,
             position = 0
     )
     default boolean restockBetweenKills() {
         return true;
+    }
+
+    @Range(min = 0, max = 28)
+    @ConfigItem(
+            keyName = "minFood",
+            name = "Resupply below food",
+            description = "Go to the Grand Exchange when fewer than this many food remain after a kill.",
+            section = restockSection,
+            position = 1
+    )
+    default int minFood() {
+        return 3;
+    }
+
+    @Range(min = 0, max = 112)
+    @ConfigItem(
+            keyName = "minPrayerDoses",
+            name = "Resupply below prayer doses",
+            description = "Go to the Grand Exchange when fewer than this many prayer potion / super restore "
+                    + "doses remain after a kill. Any other potion in the range setup (anti-venom, combat "
+                    + "boosts) triggers a resupply once it's fully used up.",
+            section = restockSection,
+            position = 2
+    )
+    default int minPrayerDoses() {
+        return 4;
     }
 }

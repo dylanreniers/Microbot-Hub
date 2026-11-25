@@ -55,11 +55,16 @@ public class EatAction implements SireAction {
 
     /**
      * The HP% to eat up to: the higher "start kill" threshold before a kill begins (so we enter healthy
-     * and clear inventory space for the gear switch), otherwise the normal in-combat eat threshold.
+     * and clear inventory space for the gear switch), the phase-3 threshold in phase 3, otherwise the
+     * normal in-combat eat threshold.
      */
     private int targetPercent(SireContext ctx) {
         if (ctx.getPhase() == SirePhase.PHASE1 && !ctx.isFightStarted()) {
             return Math.max(ctx.getEatPercent(), ctx.getStartKillMinHpPercent());
+        }
+        if (ctx.getPhase() == SirePhase.PHASE3) {
+            // Phase 3 stacks miasma + the explosion: stay high so one big hit can't finish us.
+            return Math.max(ctx.getEatPercent(), ctx.getPhase3EatPercent());
         }
         return ctx.getEatPercent();
     }

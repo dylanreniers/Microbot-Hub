@@ -8,6 +8,8 @@ import net.runelite.client.plugins.microbot.GiantSeaweedFarmer.GiantSeaweedFarme
 import net.runelite.client.plugins.microbot.agentserver.AgentServerPlugin;
 import net.runelite.client.plugins.microbot.aiofighter.AIOFighterPlugin;
 import net.runelite.client.plugins.microbot.aiomagic.AIOMagicPlugin;
+import net.runelite.client.plugins.microbot.autobankstander.AutoBankStanderPlugin;
+import net.runelite.client.plugins.microbot.banksbankstander.BanksBankStanderPlugin;
 import net.runelite.client.plugins.microbot.banksshopper.BanksShopperPlugin;
 import net.runelite.client.plugins.microbot.birdhouseruns.FornBirdhouseRunsPlugin;
 import net.runelite.client.plugins.microbot.cgprep.CgPrepPlugin;
@@ -49,6 +51,8 @@ public class Microbot
 			BanksShopperPlugin.class,
 			HouseTabPlugin.class,
 			FarmTreeRunPlugin.class,
+			BanksBankStanderPlugin.class,
+			AutoBankStanderPlugin.class,
 //			CgPrepPlugin.class
 	};
 

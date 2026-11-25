@@ -15,7 +15,7 @@ import net.runelite.client.plugins.microbot.util.prayer.Rs2Prayer;
  *
  * <p>Runs at the lowest order so its house teleport is the first (and only) menu action that tick —
  * nothing else can steal the click, so the escape is clean. Once home it sets {@code prepPending}, which
- * hands the rest of the trip (GE resupply -> pool -> fairy ring -> walk back -> reset) to
+ * hands the rest of the trip (GE resupply -> Ornate pool -> fairy ring -> walk back -> reset) to
  * {@link ReturnToSireAction}. The combat/phase actions defer while {@code prepPending} is set.
  *
  * <p>Does NOT flee when the Sire is nearly dead ({@value #SIRE_FINISH_HP_PERCENT}% or less) — finishing

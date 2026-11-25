@@ -10,6 +10,7 @@ import net.runelite.client.plugins.microbot.inventorysetups.InventorySetup;
         + "    <li><b>Inventory Setup for banking – includes all required supplies</li>\n"
         + "    <li><b>Inventory Setup for each of your combat style's equipment - The inventory is ignored</li>\n"
         + "    <li>Royal Seed Pod is mandatory</li>\n"
+        + "    <li>Teleport to House runes (standard spellbook) in the banking setup + an Ornate pool of Rejuvenation in your house (restores stats after each trip)</li>\n"
         + "</ol>\n"
         + "The script fights Demonic Gorillas and retreats when low on supplies to restock.<br/><br/>"
         + "<br/>"

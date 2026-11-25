@@ -10,17 +10,21 @@ import net.runelite.client.plugins.microbot.util.Rs2InventorySetup;
 import net.runelite.client.plugins.microbot.util.bank.Rs2Bank;
 import net.runelite.client.plugins.microbot.util.bank.enums.BankLocation;
 import net.runelite.client.plugins.microbot.util.camera.Rs2Camera;
+import net.runelite.client.plugins.microbot.util.equipment.Rs2Equipment;
 import net.runelite.client.plugins.microbot.util.inventory.Rs2Inventory;
 import net.runelite.client.plugins.microbot.util.inventory.Rs2ItemModel;
-import net.runelite.client.plugins.microbot.util.misc.Rs2Food;
+import net.runelite.client.plugins.microbot.util.misc.Rs2Potion;
 import net.runelite.client.plugins.microbot.util.player.Rs2Player;
 import net.runelite.client.plugins.microbot.util.poh.PohTeleports;
 import net.runelite.client.plugins.microbot.util.prayer.Rs2Prayer;
 import net.runelite.client.plugins.microbot.util.walker.Rs2Walker;
 
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import static net.runelite.client.plugins.microbot.util.Global.sleep;
 import static net.runelite.client.plugins.microbot.util.Global.sleepUntil;
@@ -33,22 +37,25 @@ import static net.runelite.client.plugins.microbot.util.Global.sleepUntil;
  * else needs to run between kills. On any step failure it aborts, logs and clears the flag (the bot
  * goes idle so the problem is visible rather than looping).
  *
- * <p>Route: house tablet -> if eating to full would leave &lt; {@value #MIN_FOOD_AFTER_HEAL} food,
- * POH portal to the Grand Exchange and restock the RANGE setup, then house tablet back -> restore at
- * the pool of Rejuvenation -> fairy ring (last-destination = DIP) -> walk to the barrage spot with the
- * regular walker. Then {@link #execute} resets the context so the fight state machine takes over.
+ * <p>Route: house tablet -> if supplies are low (food, prayer doses, or any other setup potion run
+ * out — see {@link #needResupply}), POH portal to the Grand Exchange and restock the RANGE setup, then
+ * house tablet back -> drink from the Ornate pool of Rejuvenation (restores HP, prayer, stats, spec and
+ * run energy) -> fairy ring (last-destination = DIP) -> walk to the barrage spot with the regular
+ * walker. Then {@link #execute} resets the context so the fight state machine takes over.
  */
 @Slf4j
 public class ReturnToSireAction implements SireAction {
 
     private static final String HOUSE_TABLET = "Teleport to House";
-    private static final String POOL_NAME = "Fancy pool of Rejuvenation";
+    private static final String POOL_NAME = "Ornate pool of Rejuvenation";
     private static final String GE_PORTAL_NAME = "Grand Exchange Portal"; // POH portal set to the GE
     private static final String FAIRY_RING_NAME = "Fairy ring";
     private static final int DRAMEN_STAFF_ID = 772;
-    private static final int MIN_FOOD_AFTER_HEAL = 3;
-    private static final int DEFAULT_FOOD_HEAL = 20;
+    /** A potion name with its dose suffix, e.g. "Prayer potion(3)" -> base "Prayer potion", 3 doses. */
+    private static final Pattern POTION_DOSE = Pattern.compile("^(.+)\\((\\d)\\)$");
     private static final int STEP_TIMEOUT_MS = 20_000;
+    private static final int POOL_ATTEMPTS = 3;
+    private static final int POOL_ATTEMPT_TIMEOUT_MS = 8_000;
 
     @Override
     public int order() {
@@ -85,28 +92,40 @@ public class ReturnToSireAction implements SireAction {
     }
 
     private boolean runTrip(SireContext ctx) {
+        // The client's can't-reach recovery web-walks to the object, but the walker can't path inside the
+        // POH instance — it fails at once and the interact reports false (aborted the trip at the pool).
+        // The game's own click-to-walk reaches house objects fine, so switch the recovery off for the trip.
+        boolean cantReachDetection = Microbot.isCantReachTargetDetectionEnabled;
+        Microbot.isCantReachTargetDetectionEnabled = false;
+        try {
+            return runTripSteps(ctx);
+        } finally {
+            Microbot.isCantReachTargetDetectionEnabled = cantReachDetection;
+        }
+    }
+
+    private boolean runTripSteps(SireContext ctx) {
         Rs2Prayer.disableAllPrayers();
 
         if (!teleportHome()) {
             return false;
         }
 
-        if (needResupply()) {
+        if (needResupply(ctx)) {
             Rs2InventorySetup range = ctx.getRangeSetup();
             if (range == null) {
                 log.warn("[restock] no range inventory setup configured");
                 return false;
             }
-            // GE path: wear the range armour first, then top up HP and resupply the range inventory (the
-            // gear must be worn for the full inventory to fit). resupply() does all three in order.
-            log.info("[restock] food low — resupplying at the Grand Exchange");
+            // GE path: wear the range armour first, then resupply the range inventory (the gear must be
+            // worn for the full inventory to fit). HP is restored by the pool once we're back home.
+            log.info("[restock] supplies low — resupplying at the Grand Exchange");
             if (!pohPortalToGe() || !resupply(range) || !teleportHome()) {
                 return false;
             }
         }
 
-        // No-GE path: don't touch the gear on the trip — eat first, then swap gear at the boss
-        // (EatAction + GearSwitchAction handle that once we're on the original tile).
+        // Don't touch the gear otherwise — GearSwitchAction swaps it back at the boss.
         return restoreAtPool() && fairyRingBack() && walkToSpot();
     }
 
@@ -121,52 +140,60 @@ public class ReturnToSireAction implements SireAction {
         return true;
     }
 
-    /** True if, after eating to full, we'd have fewer than {@value #MIN_FOOD_AFTER_HEAL} food left. */
-    private boolean needResupply() {
-        int missingHp = Math.max(0,
-                Rs2Player.getRealSkillLevel(Skill.HITPOINTS) - Rs2Player.getBoostedSkillLevel(Skill.HITPOINTS));
-        List<Rs2ItemModel> food = Rs2Inventory.getInventoryFood();
-        int eaten = 0;
-        int toHeal = missingHp;
-        for (Rs2ItemModel item : food) {
-            if (toHeal <= 0) {
-                break;
-            }
-            toHeal -= healOf(item);
-            eaten++;
+    /**
+     * True if we're too low on supplies for another kill: fewer than the configured food or prayer-potion
+     * doses, or out of any other potion the range setup carries (anti-venom, combat boosts, ...).
+     * HP/prayer themselves don't matter — the pool restores both.
+     */
+    private boolean needResupply(SireContext ctx) {
+        int food = Rs2Inventory.getInventoryFood().size();
+        Map<String, Integer> doses = carriedPotionDoses();
+        int prayerDoses = 0;
+        for (String prayerPotion : Rs2Potion.getPrayerPotionsVariants()) {
+            prayerDoses += doses.getOrDefault(prayerPotion.toLowerCase(), 0);
         }
-        int remaining = food.size() - eaten;
-        log.info("[restock] food check — {} food, ~{} to heal {}hp, {} would remain (need >= {})",
-                food.size(), eaten, missingHp, remaining, MIN_FOOD_AFTER_HEAL);
-        return remaining < MIN_FOOD_AFTER_HEAL;
+        log.info("[restock] supply check — {} food (min {}), {} prayer doses (min {})",
+                food, ctx.getMinFood(), prayerDoses, ctx.getMinPrayerDoses());
+        if (food < ctx.getMinFood() || prayerDoses < ctx.getMinPrayerDoses()) {
+            return true;
+        }
+        Rs2InventorySetup range = ctx.getRangeSetup();
+        if (range == null) {
+            return false;
+        }
+        for (InventorySetupsItem item : range.getInventoryItems()) {
+            String base = item == null ? null : potionBaseName(item.getName());
+            if (base != null && doses.getOrDefault(base, 0) == 0) {
+                log.info("[restock] out of '{}'", base);
+                return true;
+            }
+        }
+        return false;
     }
 
-    private int healOf(Rs2ItemModel item) {
-        for (Rs2Food f : Rs2Food.values()) {
-            if (f.getId() == item.getId()) {
-                return f.getHeal();
+    /** Doses carried per potion base name (lower-cased), e.g. {"prayer potion": 7}. */
+    private Map<String, Integer> carriedPotionDoses() {
+        Map<String, Integer> doses = new HashMap<>();
+        for (Rs2ItemModel item : Rs2Inventory.all()) {
+            Matcher m = POTION_DOSE.matcher(item.getName() == null ? "" : item.getName().trim());
+            if (m.matches()) {
+                doses.merge(m.group(1).trim().toLowerCase(), Integer.parseInt(m.group(2)), Integer::sum);
             }
         }
-        return DEFAULT_FOOD_HEAL;
+        return doses;
+    }
+
+    /** The lower-cased base name of a dosed potion ("Prayer potion(4)" -> "prayer potion"), else null. */
+    private static String potionBaseName(String name) {
+        if (name == null) {
+            return null;
+        }
+        Matcher m = POTION_DOSE.matcher(name.trim());
+        return m.matches() ? m.group(1).trim().toLowerCase() : null;
     }
 
     private boolean isHpFull() {
         return Rs2Player.getBoostedSkillLevel(Skill.HITPOINTS) >= Rs2Player.getRealSkillLevel(Skill.HITPOINTS);
-    }
-
-    /** The setup's food item id (first inventory item matching a known {@link Rs2Food}), or -1. */
-    private int setupFoodId(Rs2InventorySetup setup) {
-        for (InventorySetupsItem item : setup.getInventoryItems()) {
-            if (item == null || item.getId() <= 0) {
-                continue;
-            }
-            for (Rs2Food f : Rs2Food.values()) {
-                if (f.getId() == item.getId()) {
-                    return item.getId();
-                }
-            }
-        }
-        return -1;
     }
 
     /** POH portal set to the Grand Exchange (found by name; its id varies with the portal frame). */
@@ -186,8 +213,9 @@ public class ReturnToSireAction implements SireAction {
     }
 
     /**
-     * Bank at the Grand Exchange: wear the range armour FIRST (so the full inventory fits), then top up
-     * HP by eating to full, then resupply the range inventory. Mirrors the Zulrah restock.
+     * Bank at the Grand Exchange without banking our gear: wear the range gear from the inventory, deposit
+     * only what isn't part of the range inventory, withdraw any missing gear piece and wear it, then top
+     * the range inventory up. The dramen staff and rune pouch are always kept.
      */
     private boolean resupply(Rs2InventorySetup range) {
         Rs2Bank.walkToBankAndUseBank(BankLocation.GRAND_EXCHANGE);
@@ -196,40 +224,48 @@ public class ReturnToSireAction implements SireAction {
             return false;
         }
 
-        // 1) Wear the range armour first — from the inventory, falling back to the bank for anything
-        //    genuinely missing. This frees the slots those pieces used so the full inventory fits.
+        // 1) Wear the range gear from the inventory. Never loadEquipment(): on a full inventory it deposits
+        //    EVERYTHING, and if anything worn isn't in the setup it deposits all worn equipment too.
         range.wearEquipment();
         sleepUntil(range::doesEquipmentMatch, 3_000);
-        if (!range.doesEquipmentMatch()) {
-            range.loadEquipment();
-        }
-        sleepUntil(range::doesEquipmentMatch, STEP_TIMEOUT_MS);
 
         // Desired inventory (id -> quantity) from the setup, skipping the rune pouch (handled by the game).
         Map<Integer, Integer> desired = setupItemQuantities(range.getInventoryItems());
 
-        // Deposit loot / part-used items; keep the rune pouch and everything that belongs in the setup.
+        // 2) Deposit only what doesn't belong in the range inventory (loot, the gear we just swapped off if
+        //    it isn't part of the setup, part-used leftovers). Keep the rune pouch and the dramen staff
+        //    (needed for the POH fairy ring).
         Rs2Bank.depositAllExcept(item -> item != null
-                && (isRunePouch(item.getName()) || desired.containsKey(item.getId())));
+                && (isRunePouch(item.getName()) || item.getId() == DRAMEN_STAFF_ID
+                    || desired.containsKey(item.getId())));
         sleep(400, 800);
 
-        // 2) Top up HP: eat to full using the setup's food from the bank, then deposit all food so the
-        //    top-up loop below refills the carried food to exactly the setup target.
-        int foodId = setupFoodId(range);
-        if (foodId > 0 && !isHpFull()) {
-            log.info("[restock] HP below full — eating to full at the bank");
-            Rs2Bank.withdrawX(foodId, 8);
-            sleepUntil(() -> Rs2Inventory.hasItem(foodId), 3_000);
-            long deadline = System.currentTimeMillis() + STEP_TIMEOUT_MS;
-            while (!isHpFull() && Rs2Inventory.hasItem(foodId) && System.currentTimeMillis() < deadline) {
-                Rs2Inventory.interact(foodId, "Eat");
-                sleep(1_200, 1_600);
-            }
-            Rs2Bank.depositAll(foodId);
-            sleep(300, 600);
+        // Safety net: if the pouch did end up in the bank, take it back out.
+        int pouchId = setupRunePouchId(range);
+        if (pouchId > 0 && !Rs2Inventory.hasItem(pouchId)) {
+            log.info("[restock] rune pouch is in the bank — withdrawing it");
+            Rs2Bank.withdrawOne(pouchId);
+            Rs2Inventory.waitForInventoryChanges(1800);
         }
 
-        // 3) Resupply: top each setup inventory item up to its target quantity.
+        // 3) Any range gear piece we neither wear nor carry: withdraw it and put it on.
+        if (!range.doesEquipmentMatch()) {
+            for (InventorySetupsItem piece : range.getEquipmentItems()) {
+                if (piece == null || piece.getId() <= 0 || InventorySetupsItem.isEmptySlot(piece)
+                        || Rs2Equipment.isWearing(piece.getId()) || Rs2Inventory.hasItem(piece.getId())) {
+                    continue;
+                }
+                log.info("[restock] withdrawing missing gear: {}", piece.getName());
+                if (!Rs2Bank.withdrawDeficit(piece.getId(), Math.max(1, piece.getQuantity()))) {
+                    log.warn("[restock] could not withdraw {} (not in the bank?)", piece.getName());
+                }
+                Rs2Inventory.waitForInventoryChanges(1800);
+            }
+            range.wearEquipment();
+            sleepUntil(range::doesEquipmentMatch, 3_000);
+        }
+
+        // 4) Resupply: top each setup inventory item up to its target quantity.
         for (Map.Entry<Integer, Integer> want : desired.entrySet()) {
             if (!Rs2Bank.withdrawDeficit(want.getKey(), want.getValue())) {
                 log.warn("[restock] could not top up item id {} to {}", want.getKey(), want.getValue());
@@ -242,6 +278,10 @@ public class ReturnToSireAction implements SireAction {
             log.warn("[restock] range gear not fully on after restock");
             return false;
         }
+        if (pouchId > 0 && !Rs2Inventory.hasItem(pouchId)) {
+            log.warn("[restock] restock incomplete — rune pouch missing");
+            return false;
+        }
         for (Integer id : desired.keySet()) {
             if (!Rs2Inventory.hasItem(id)) {
                 log.warn("[restock] restock incomplete — missing item id {} (not enough in the bank?)", id);
@@ -249,6 +289,16 @@ public class ReturnToSireAction implements SireAction {
             }
         }
         return true;
+    }
+
+    /** The rune pouch's item id in the setup's inventory, or -1 if the setup carries none. */
+    private int setupRunePouchId(Rs2InventorySetup setup) {
+        for (InventorySetupsItem item : setup.getInventoryItems()) {
+            if (item != null && item.getId() > 0 && isRunePouch(item.getName())) {
+                return item.getId();
+            }
+        }
+        return -1;
     }
 
     /** Collapse a setup item list to id -> total quantity, skipping blanks and the rune pouch. */
@@ -264,17 +314,19 @@ public class ReturnToSireAction implements SireAction {
     }
 
     private boolean restoreAtPool() {
-        // The Fancy pool of Rejuvenation restores prayer/spec/run energy but NOT hitpoints (HP is topped
-        // up by eating during the fight), so we only wait on prayer here.
-        if (isPrayerFull()) {
-            return true;
+        // The Ornate pool restores everything (HP, prayer, stats, spec, run energy) in one drink, so we
+        // always drink — even with full prayer, the HP/spec top-up is what the next kill needs.
+        // The interact result is unreliable right after the teleport, so judge by the restore itself and
+        // re-click if it hasn't happened yet.
+        for (int attempt = 1; attempt <= POOL_ATTEMPTS; attempt++) {
+            log.info("[restock] drinking from the {} (attempt {})", POOL_NAME, attempt);
+            interactObject(POOL_NAME, null);
+            if (sleepUntil(() -> isHpFull() && isPrayerFull(), POOL_ATTEMPT_TIMEOUT_MS)) {
+                return true;
+            }
         }
-        log.info("[restock] restoring prayer at the pool of Rejuvenation");
-        if (!interactObject(POOL_NAME, null)) {
-            return false;
-        }
-        sleepUntil(this::isPrayerFull, STEP_TIMEOUT_MS);
-        return true;
+        log.warn("[restock] the pool didn't restore HP/prayer after {} attempts", POOL_ATTEMPTS);
+        return false;
     }
 
     private boolean isPrayerFull() {

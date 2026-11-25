@@ -408,7 +408,7 @@ public class CustomHerbrunScript extends Script {
         String state = getHerbPatchState(obj);
 
         if (state.equals("Harvestable")) {
-            obj.click("Pick");
+            obj.click();
             Rs2Player.waitForWalking();
             sleepUntil(() -> getHerbPatchState(obj).equals("Empty") || Rs2Inventory.isFull(), 20000);
             return false;
@@ -534,7 +534,7 @@ public class CustomHerbrunScript extends Script {
                 // A flower patch harvests in one action. Free as much space as possible first so a
                 // bulk yield (e.g. limpwurt roots) fits rather than overflowing onto the ground.
                 noteProduceViaLeprechaun();
-                obj.click("Pick");
+                obj.click();
                 Rs2Player.waitForWalking();
                 sleepUntil(() -> getPatchState(obj).equals("Empty") || Rs2Inventory.isFull(), 10000);
                 recoverOwnLimpwurtDrops();
@@ -645,7 +645,7 @@ public class CustomHerbrunScript extends Script {
 
         switch (state) {
             case "Harvestable":
-                obj.click("Pick");
+                obj.click();
                 Rs2Player.waitForWalking();
                 sleepUntil(() -> getPatchState(obj).equals("Empty") || Rs2Inventory.isFull(), 20000);
                 return false;
