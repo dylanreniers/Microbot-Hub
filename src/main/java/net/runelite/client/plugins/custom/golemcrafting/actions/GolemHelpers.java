@@ -6,8 +6,8 @@ import net.runelite.api.coords.WorldPoint;
 import net.runelite.client.plugins.custom.golemcrafting.constants.GolemConstants;
 import net.runelite.client.plugins.grounditems.GroundItem;
 import net.runelite.client.plugins.microbot.Microbot;
+import net.runelite.client.plugins.microbot.api.tileobject.models.Rs2TileObjectModel;
 import net.runelite.client.plugins.microbot.util.equipment.Rs2Equipment;
-import net.runelite.client.plugins.microbot.util.gameobject.Rs2GameObject;
 import net.runelite.client.plugins.microbot.util.grounditem.Rs2GroundItem;
 import net.runelite.client.plugins.microbot.util.inventory.Rs2Inventory;
 import net.runelite.client.plugins.microbot.util.player.Rs2Player;
@@ -203,7 +203,7 @@ final class GolemHelpers {
      * offers {@code action}. Plinth base ids vary per slot and morph by state, so we match on the
      * action rather than the id. Runs on the client thread.
      */
-    static GameObject nearestPlinthWithAction(String action) {
+    static Rs2TileObjectModel nearestPlinthWithAction(String action) {
         return nearestPlinthWithAction(action, null);
     }
 
@@ -212,17 +212,18 @@ final class GolemHelpers {
      * we just finished) so consecutive golems alternate plinths instead of waiting for one to reset.
      * Falls back to the excluded plinth if it's the only option.
      */
-    static GameObject nearestPlinthWithAction(String action, WorldPoint exclude) {
+    static Rs2TileObjectModel nearestPlinthWithAction(String action, WorldPoint exclude) {
         return Microbot.getClientThread().runOnClientThreadOptional(() -> {
-            var matches = Rs2GameObject.getGameObjects().stream()
-                    .filter(o -> Rs2GameObject.hasAction(o, action, false))
+            var matches = Microbot.getRs2TileObjectCache().query()
+                    .withActionContains(action)
+                    .toListOnClientThread().stream()
                     .sorted(Comparator.comparingInt(o -> o.getWorldLocation().distanceTo(GolemConstants.PLINTH_AREA)))
                     .collect(java.util.stream.Collectors.toList());
             if (matches.isEmpty()) {
                 return null;
             }
             if (exclude != null) {
-                for (GameObject o : matches) {
+                for (Rs2TileObjectModel o : matches) {
                     if (!exclude.equals(o.getWorldLocation())) {
                         return o;
                     }
@@ -262,14 +263,12 @@ final class GolemHelpers {
     }
 
     /** The sunstone rock object at {@code tile} (either minable variant), or null if none is there. */
-    static net.runelite.api.TileObject rockAt(WorldPoint tile) {
+    static Rs2TileObjectModel rockAt(WorldPoint tile) {
         return Microbot.getClientThread().runOnClientThreadOptional(() ->
-                Rs2GameObject.getGameObjects(o -> java.util.Arrays.stream(GolemConstants.SUNSTONE_ROCKS)
-                                .anyMatch(id -> id == o.getId())).stream()
-                        .filter(o -> tile.equals(o.getWorldLocation()))
-                        .findFirst()
-                        .map(o -> (net.runelite.api.TileObject) o)
-                        .orElse(null)
+                Microbot.getRs2TileObjectCache().query()
+                        .withIds(GolemConstants.SUNSTONE_ROCKS)
+                        .at(tile)
+                        .firstOnClientThread()
         ).orElse(null);
     }
 
@@ -278,10 +277,9 @@ final class GolemHelpers {
         if (tile == null) {
             return false;
         }
-        GameObject obj = Rs2GameObject.getGameObjects().stream()
-                .filter(o -> tile.equals(o.getWorldLocation()))
-                .findFirst()
-                .orElse(null);
-        return obj != null && Rs2GameObject.hasAction(obj, action, false);
+        return Microbot.getClientThread().runOnClientThreadOptional(() -> {
+            Rs2TileObjectModel obj = Microbot.getRs2TileObjectCache().query().at(tile).firstOnClientThread();
+            return obj != null && obj.hasActionContaining(action);
+        }).orElse(false);
     }
 }

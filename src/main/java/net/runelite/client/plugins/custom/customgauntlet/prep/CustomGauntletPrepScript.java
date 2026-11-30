@@ -28,7 +28,7 @@ import net.runelite.client.plugins.microbot.api.tileitem.models.Rs2TileItemModel
 import net.runelite.client.plugins.microbot.util.combat.Rs2Combat;
 import net.runelite.client.plugins.microbot.util.dialogues.Rs2Dialogue;
 import net.runelite.client.plugins.microbot.util.equipment.Rs2Equipment;
-import net.runelite.client.plugins.microbot.util.gameobject.Rs2GameObject;
+import net.runelite.client.plugins.microbot.api.tileobject.models.Rs2TileObjectModel;
 import net.runelite.client.plugins.microbot.util.inventory.Rs2Inventory;
 import net.runelite.client.plugins.microbot.util.inventory.Rs2ItemModel;
 import net.runelite.client.plugins.microbot.util.keyboard.Rs2Keyboard;
@@ -261,9 +261,10 @@ public class CustomGauntletPrepScript extends Script {
                     resetForNewRun();
                     if (!Rs2Player.isMoving()) {
                         Microbot.log("[Prep] In Gauntlet lobby - entering to begin prep");
-                        if (!Rs2GameObject.interact(lobbyEntry, "Enter-corrupted")
-                                && !Rs2GameObject.interact(lobbyEntry, "Enter")) {
-                            Rs2GameObject.interact(lobbyEntry);
+                        Rs2TileObjectModel entryModel = new Rs2TileObjectModel(lobbyEntry);
+                        if (!entryModel.click("Enter-corrupted")
+                                && !entryModel.click("Enter")) {
+                            entryModel.click();
                         }
                         sleep(3000);
                     }
@@ -952,10 +953,11 @@ public class CustomGauntletPrepScript extends Script {
         if (door == null) return false;
         if (!Rs2Player.isMoving() && !busyWithOwnAction()) {
             Microbot.log("[Prep] Passing barrier " + door.getId() + " into a new room");
-            if (!Rs2GameObject.interact(door, "Quick-pass")
-                    && !Rs2GameObject.interact(door, "Pass")
-                    && !Rs2GameObject.interact(door, "Open")) {
-                Rs2GameObject.interact(door);
+            Rs2TileObjectModel doorModel = new Rs2TileObjectModel(door);
+            if (!doorModel.click("Quick-pass")
+                    && !doorModel.click("Pass")
+                    && !doorModel.click("Open")) {
+                doorModel.click();
             }
         }
         return true;
@@ -1333,9 +1335,10 @@ public class CustomGauntletPrepScript extends Script {
         if (barrier != null) {
             Microbot.log("[Prep] Prep COMPLETE - Protect from Missiles on, entering the Hunllef arena");
             // The arena barrier's action differs per id: try each name it might carry, then its default action.
-            if (!Rs2GameObject.interact(barrier, "Pass-through") && !Rs2GameObject.interact(barrier, "Quick-pass")
-                    && !Rs2GameObject.interact(barrier, "Pass")) {
-                Rs2GameObject.interact(barrier);
+            Rs2TileObjectModel barrierModel = new Rs2TileObjectModel(barrier);
+            if (!barrierModel.click("Pass-through") && !barrierModel.click("Quick-pass")
+                    && !barrierModel.click("Pass")) {
+                barrierModel.click();
             }
             sleep(1200);
             CustomGauntletScript.ghState = State.FIGHTING;
@@ -1652,7 +1655,8 @@ public class CustomGauntletPrepScript extends Script {
 
     private boolean openBowl(TileObject bowl) {
         if (isSingingBowlOpen()) return true;
-        if (!Rs2GameObject.interact(bowl, "Sing-crystal")) Rs2GameObject.interact(bowl);
+        Rs2TileObjectModel bowlModel = new Rs2TileObjectModel(bowl);
+        if (!bowlModel.click("Sing-crystal")) bowlModel.click();
         sleepUntil(this::isSingingBowlOpen, 5000);
         return isSingingBowlOpen();
     }
@@ -1785,7 +1789,7 @@ public class CustomGauntletPrepScript extends Script {
     /** True if we can actually path to a tile adjacent to this object. Prevents targeting nodes/resources
      *  in rooms we haven't opened yet (otherwise we walk forever toward an unreachable tile). Client thread. */
     private boolean isReachableObj(TileObject obj) {
-        return (obj instanceof GameObject) && Rs2GameObject.isReachable((GameObject) obj);
+        return obj != null && new Rs2TileObjectModel(obj).isReachable();
     }
 
     private TileObject findTileObject(Set<Integer> ids) {
@@ -1878,7 +1882,7 @@ public class CustomGauntletPrepScript extends Script {
         if (!busyWithOwnAction() && !Rs2Player.isMoving()) {
             Microbot.log("[Prep] Gathering (" + action + ") " + distTo(obj) + " tiles away");
             onActionClick();
-            Rs2GameObject.interact(obj, action);
+            new Rs2TileObjectModel(obj).click(action);
             activeGatherRemaining = remaining; // remember what we're on so we can stop at target
             activeGatherObject = obj;
             hoveredNext = false;
@@ -1966,14 +1970,15 @@ public class CustomGauntletPrepScript extends Script {
             Microbot.log(String.format("[Prep] Passing through barrier at %s into room (%d,%d)",
                     door.getWorldLocation(), room.getGridX(), room.getGridY()));
             String[] actions = {"Quick-pass", "Pass", "Open"};
+            Rs2TileObjectModel doorModel = new Rs2TileObjectModel(door);
             for (String action : actions) {
-                if (Rs2GameObject.interact(door, action)) {
+                if (doorModel.click(action)) {
                     sleep(1500);
                     room.setState(GauntletRoom.ExplorationState.EXPLORED);
                     return;
                 }
             }
-            Rs2GameObject.interact(door);
+            doorModel.click();
             sleep(1500);
             room.setState(GauntletRoom.ExplorationState.EXPLORED);
         } else {
@@ -2050,7 +2055,7 @@ public class CustomGauntletPrepScript extends Script {
         if (!Rs2Player.isMoving() && !busyWithOwnAction()) {
             Microbot.log(String.format("[Scout] Lighting %s at %s%s", label, node.getWorldLocation(), chosenNodeRooms));
             onActionClick();
-            Rs2GameObject.interact(node, "Light");
+            new Rs2TileObjectModel(node).click("Light");
             sleep(600);
             scanScoutRooms();
         }

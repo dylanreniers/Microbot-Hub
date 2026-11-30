@@ -5,6 +5,7 @@ import net.runelite.client.plugins.custom.custommixology.enums.PotionComponent;
 import net.runelite.client.plugins.custom.custommixology.enums.PotionModifier;
 import net.runelite.client.plugins.custom.custommixology.enums.PotionType;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
@@ -42,6 +43,9 @@ public final class CustomMixologyOrderSelector {
                 break;
             case SINGLE_RESIN:
                 selectSingleResin(orders, resin);
+                break;
+            case OPTIMISED_POINT_DISTRIBUTION:
+                selectOptimisedPointDistribution(orders, resin);
                 break;
             case ALL_ORDERS:
             default:
@@ -119,6 +123,24 @@ public final class CustomMixologyOrderSelector {
                 .filter(o -> !isSingle(o.potionType()))
                 .min(speedComparator());
         (cheapest.isPresent() ? cheapest : fastest(orders)).ifPresent(o -> o.setSelected(true));
+    }
+
+    private static void selectOptimisedPointDistribution(List<CustomPotionOrder> orders, PotionComponent resin) {
+        List<String> choice = orders.size() == 3
+                ? OptimisedPointDistribution.choiceFor(orders.stream()
+                        .map(o -> o.potionType().abbreviation())
+                        .collect(Collectors.toList()))
+                : null;
+        if (choice == null) {
+            selectTotalPoints(orders, resin);
+            return;
+        }
+        // The table only names potion types; for duplicates pick the fastest station.
+        List<String> remaining = new ArrayList<>(choice);
+        orders.stream()
+                .sorted(speedComparator())
+                .filter(o -> remaining.remove(o.potionType().abbreviation()))
+                .forEach(o -> o.setSelected(true));
     }
 
     private static Optional<CustomPotionOrder> fastest(List<CustomPotionOrder> orders) {

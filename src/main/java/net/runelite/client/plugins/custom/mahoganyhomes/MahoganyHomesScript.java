@@ -19,7 +19,7 @@ import net.runelite.client.plugins.microbot.util.bank.Rs2Bank;
 import net.runelite.client.plugins.microbot.util.bank.enums.BankLocation;
 import net.runelite.client.plugins.microbot.util.coords.Rs2WorldPoint;
 import net.runelite.client.plugins.microbot.util.dialogues.Rs2Dialogue;
-import net.runelite.client.plugins.microbot.util.gameobject.Rs2GameObject;
+import net.runelite.client.plugins.microbot.api.tileobject.models.Rs2TileObjectModel;
 import net.runelite.client.plugins.microbot.util.inventory.Rs2Inventory;
 import net.runelite.client.plugins.microbot.util.inventory.Rs2ItemModel;
 import net.runelite.client.plugins.microbot.util.magic.Rs2Magic;
@@ -66,7 +66,7 @@ public class MahoganyHomesScript extends Script {
                 continue;
             }
 
-            var objectComp = Rs2GameObject.getObjectComposition(door.getId());
+            var objectComp = Rs2TileObjectModel.compositionOf(door.getId());
             if (objectComp == null) {
                 continue;
             }
@@ -218,14 +218,14 @@ public class MahoganyHomesScript extends Script {
         log.info("Doors on path: {}", doors.size());
 
         for (TileObject door : doors) {
-            ObjectComposition doorComp = Rs2GameObject.getObjectComposition(door.getId());
+            ObjectComposition doorComp = Rs2TileObjectModel.compositionOf(door.getId());
             List<String> actions = null;
             if (doorComp != null) {
                 actions = Arrays.asList(doorComp.getActions());
             }
             if (actions != null && actions.contains("Open")) {
                 log.info("Opening door at: {}", door.getWorldLocation());
-                if (Rs2GameObject.interact(door, "Open")) {
+                if (new Rs2TileObjectModel(door).click("Open")) {
                     Rs2Player.waitForWalking();
                     sleep(200, 500);
                     // if it's the last door in the list return true
@@ -240,7 +240,7 @@ public class MahoganyHomesScript extends Script {
     private void interactWithObject(GameObject object) {
         Hotspot hotspot = Hotspot.getByObjectId(object.getId());
         String action = Objects.requireNonNull(hotspot).getRequiredAction();
-        if (Rs2GameObject.interact(object, action)) {
+        if (new Rs2TileObjectModel(object).click(action)) {
             sleepUntil(() -> {
                 String newAction = Objects.requireNonNull(Hotspot.getByObjectId(object.getId())).getRequiredAction();
                 return !newAction.equals(action);

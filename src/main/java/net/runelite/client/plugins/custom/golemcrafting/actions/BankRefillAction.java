@@ -1,11 +1,11 @@
 package net.runelite.client.plugins.custom.golemcrafting.actions;
 
 import lombok.extern.slf4j.Slf4j;
-import net.runelite.api.GameObject;
 import net.runelite.api.coords.WorldPoint;
 import net.runelite.client.plugins.custom.golemcrafting.constants.GolemConstants;
+import net.runelite.client.plugins.microbot.Microbot;
+import net.runelite.client.plugins.microbot.api.tileobject.models.Rs2TileObjectModel;
 import net.runelite.client.plugins.microbot.util.bank.Rs2Bank;
-import net.runelite.client.plugins.microbot.util.gameobject.Rs2GameObject;
 import net.runelite.client.plugins.microbot.util.inventory.Rs2Inventory;
 import net.runelite.client.plugins.microbot.util.player.Rs2Player;
 import net.runelite.client.plugins.microbot.util.walker.Rs2Walker;
@@ -51,14 +51,14 @@ public class BankRefillAction implements GolemAction {
         }
 
         if (!Rs2Bank.isOpen()) {
-            GameObject chest = Rs2GameObject.getGameObject(GolemConstants.BANK_CHEST);
+            Rs2TileObjectModel chest = Microbot.getRs2TileObjectCache().query().withId(GolemConstants.BANK_CHEST).nearest();
             if (chest == null) {
                 Rs2Walker.walkTo(GolemConstants.BANK_CHEST_TILE, 2);
                 return "bank-find-chest";
             }
             // Try the standard bank-open, then fall back to "Use" (chest's default open action).
             if (!Rs2Bank.openBank(chest)) {
-                Rs2GameObject.interact(chest, "Use");
+                chest.click("Use");
                 sleepUntil(Rs2Bank::isOpen, 3000);
             }
             return "bank-open";

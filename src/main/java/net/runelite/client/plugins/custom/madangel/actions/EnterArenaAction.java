@@ -1,11 +1,11 @@
 package net.runelite.client.plugins.custom.madangel.actions;
 
 import lombok.extern.slf4j.Slf4j;
-import net.runelite.api.GameObject;
 import net.runelite.client.plugins.custom.madangel.actions.MadAngelContext.PostKillPhase;
+import net.runelite.client.plugins.microbot.Microbot;
 import net.runelite.client.plugins.microbot.api.npc.models.Rs2NpcModel;
+import net.runelite.client.plugins.microbot.api.tileobject.models.Rs2TileObjectModel;
 import net.runelite.client.plugins.microbot.util.camera.Rs2Camera;
-import net.runelite.client.plugins.microbot.util.gameobject.Rs2GameObject;
 import net.runelite.client.plugins.microbot.util.math.Rs2Random;
 import net.runelite.client.plugins.microbot.util.prayer.Rs2Prayer;
 import net.runelite.client.plugins.microbot.util.prayer.Rs2PrayerEnum;
@@ -47,12 +47,12 @@ public class EnterArenaAction implements MadAngelAction {
     public Object execute(MadAngelState state) {
         MadAngelContext ctx = state.context();
 
-        GameObject enter = pew(MadAngelHelpers.ENTER_OBJECT_ID);
+        Rs2TileObjectModel enter = pew(MadAngelHelpers.ENTER_OBJECT_ID);
         log.info("[mad-angel] entering battle area via pew {}", MadAngelHelpers.ENTER_OBJECT_ID);
         if (enter != null) {
             Rs2Camera.turnTo(enter); // face the pew before clicking it
+            enter.click();
         }
-        Rs2GameObject.interact(enter);
         sleepUntil(() -> pew(MadAngelHelpers.ENTER_OBJECT_ID) == null, 5000);
 
         sleep(Rs2Random.betweenInclusive(600, 1200));
@@ -77,7 +77,7 @@ public class EnterArenaAction implements MadAngelAction {
         return "awake";
     }
 
-    private GameObject pew(int id) {
-        return Rs2GameObject.getGameObject(o -> o.getId() == id, MadAngelHelpers.PEW_SEARCH_RANGE);
+    private Rs2TileObjectModel pew(int id) {
+        return Microbot.getRs2TileObjectCache().query().withId(id).nearest(MadAngelHelpers.PEW_SEARCH_RANGE);
     }
 }

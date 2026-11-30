@@ -131,7 +131,8 @@ public interface CustomMixologyConfig extends Config {
             keyName = "orderStrategy",
             name = "Order strategy",
             description = "All orders: make everything. Experience: skip single-paste potions. "
-                    + "Total points: skip singles unless a MAL is offered. Single resin: favour the preferred resin.",
+                    + "Total points: skip singles unless a MAL is offered. Single resin: favour the preferred resin. "
+                    + "Optimise point distribution: earn mostly lye, then mox, and as little aga as possible.",
             position = 0,
             section = strategy
     )

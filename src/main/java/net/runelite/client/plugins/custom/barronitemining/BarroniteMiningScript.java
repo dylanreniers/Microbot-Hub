@@ -2,12 +2,11 @@ package net.runelite.client.plugins.custom.barronitemining;
 
 import lombok.Getter;
 import lombok.extern.slf4j.Slf4j;
-import net.runelite.api.TileObject;
 import net.runelite.api.coords.WorldPoint;
 import net.runelite.client.plugins.microbot.Microbot;
 import net.runelite.client.plugins.microbot.Script;
+import net.runelite.client.plugins.microbot.api.tileobject.models.Rs2TileObjectModel;
 import net.runelite.client.plugins.microbot.util.bank.Rs2Bank;
-import net.runelite.client.plugins.microbot.util.gameobject.Rs2GameObject;
 import net.runelite.client.plugins.microbot.util.inventory.Rs2Inventory;
 import net.runelite.client.plugins.microbot.util.player.Rs2Player;
 import net.runelite.client.plugins.microbot.util.walker.Rs2Walker;
@@ -34,7 +33,7 @@ import java.util.concurrent.TimeUnit;
 public class BarroniteMiningScript extends Script {
 
     // --- Object ids ---
-    private static final Integer[] BARRONITE_ROCKS = {41547, 41548}; // live, minable
+    private static final int[] BARRONITE_ROCKS = {41547, 41548}; // live, minable
     private static final int DEPLETED_ROCK = 41549;                  // "Rocks" (mined-out)
     private static final int BARRONITE_CRUSHER = 41551;
 
@@ -99,7 +98,7 @@ public class BarroniteMiningScript extends Script {
 
         // Barronite rocks are WALL objects, so use getTileObject (getGameObject skips walls). Returns the
         // nearest of the two live-rock ids.
-        TileObject rock = Rs2GameObject.getTileObject(BARRONITE_ROCKS);
+        Rs2TileObjectModel rock = Microbot.getRs2TileObjectCache().query().withIds(BARRONITE_ROCKS).nearest();
         if (rock == null) {
             setStatus("Waiting for a Barronite rock");
             sleep(600, 1000);
@@ -107,7 +106,7 @@ public class BarroniteMiningScript extends Script {
         }
 
         setStatus("Mining nearest Barronite rock");
-        if (Rs2GameObject.interact(rock, ACTION_MINE)) {
+        if (rock.click(ACTION_MINE)) {
             // One Mine click per rock: block until the mining animation actually starts (10s covers the
             // walk to the wall). Waiting on the animation rather than on movement stops us re-clicking
             // the rock repeatedly while still walking there. Once mining, let it run until the rock
@@ -127,7 +126,7 @@ public class BarroniteMiningScript extends Script {
         }
 
         setStatus("Crushing barronite deposits");
-        if (Rs2GameObject.interact(BARRONITE_CRUSHER, ACTION_SMITH)) {
+        if (Microbot.getRs2TileObjectCache().query().interact(BARRONITE_CRUSHER, ACTION_SMITH)) {
             // The crusher chews through the whole stack over several ticks; wait until it's all gone.
             sleepUntil(() -> !Rs2Inventory.hasItem(BARRONITE_DEPOSIT), 120000);
         }

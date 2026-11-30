@@ -208,7 +208,7 @@ public class TowerOfLifeCCScript extends Script {
                 {
                     if (!inBasement && !Rs2Player.isMoving())
                     {
-                        Rs2TileObjectModel trapdoor = Microbot.getRs2TileObjectCache().query().within(new WorldPoint(2648, 3212, 0), 1).nearest();
+                        Rs2TileObjectModel trapdoor = Microbot.getRs2TileObjectCache().query().within(2).withName("Trapdoor").nearest();
                         if (trapdoor != null)
                         {
                             Microbot.log("Trapdoor id: " + trapdoor.getId());

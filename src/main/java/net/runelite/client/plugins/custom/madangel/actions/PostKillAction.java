@@ -1,13 +1,12 @@
 package net.runelite.client.plugins.custom.madangel.actions;
 
 import lombok.extern.slf4j.Slf4j;
-import net.runelite.api.GameObject;
 import net.runelite.client.plugins.custom.madangel.actions.MadAngelContext.PostKillPhase;
 import net.runelite.client.plugins.microbot.Microbot;
 import net.runelite.client.plugins.microbot.api.npc.models.Rs2NpcModel;
+import net.runelite.client.plugins.microbot.api.tileobject.models.Rs2TileObjectModel;
 import net.runelite.client.plugins.microbot.util.camera.Rs2Camera;
 import net.runelite.client.plugins.microbot.util.dialogues.Rs2Dialogue;
-import net.runelite.client.plugins.microbot.util.gameobject.Rs2GameObject;
 import net.runelite.client.plugins.microbot.util.grounditem.Rs2GroundItem;
 import net.runelite.client.plugins.microbot.util.inventory.Rs2Inventory;
 import net.runelite.client.plugins.microbot.util.math.Rs2Random;
@@ -84,10 +83,10 @@ public class PostKillAction implements MadAngelAction {
         lootStep();
         log.info("[mad-angel] loot done -> heading to church pew");
 
-        GameObject leave = pew(MadAngelHelpers.LEAVE_OBJECT_ID);
+        Rs2TileObjectModel leave = pew(MadAngelHelpers.LEAVE_OBJECT_ID);
         if (leave != null) {
             Rs2Camera.turnTo(leave); // face the pew before clicking it
-            Rs2GameObject.interact(leave);
+            leave.click();
             log.info("leaving");
         }
 
@@ -127,8 +126,8 @@ public class PostKillAction implements MadAngelAction {
     }
 
     /** Nearest church-pew object with the given id within search range, or null. */
-    private GameObject pew(int id) {
-        return Rs2GameObject.getGameObject(o -> o.getId() == id, MadAngelHelpers.PEW_SEARCH_RANGE);
+    private Rs2TileObjectModel pew(int id) {
+        return Microbot.getRs2TileObjectCache().query().withId(id).nearest(MadAngelHelpers.PEW_SEARCH_RANGE);
     }
 
     /** All ground items in loot range, read on the client thread (empty array on failure). */

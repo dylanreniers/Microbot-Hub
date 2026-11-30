@@ -32,7 +32,7 @@ import java.util.Arrays;
 )
 @Slf4j
 public class BanksBankStanderPlugin extends Plugin {
-    public final static String version = "2.1.1";
+    public final static String version = "2.1.2";
     @Inject
     private BanksBankStanderConfig config;
 
@@ -59,29 +59,16 @@ public class BanksBankStanderPlugin extends Plugin {
     }
     ///* Added by Storm
     @Subscribe
-    public void onItemContainerChanged(ItemContainerChanged inventory){
-        if(inventory.getContainerId()==93){
+    public void onItemContainerChanged(ItemContainerChanged inventory) {
+        if (inventory.getContainerId() == 93) {
             if (!Rs2Bank.isOpen()) {
                 BanksBankStanderScript.itemsProcessed++;
             }
-            if (BanksBankStanderScript.secondItemId != null) { // Use secondItemId if it's available
-                if (Arrays.stream(inventory.getItemContainer().getItems())
-                        .anyMatch(x -> x.getId() == BanksBankStanderScript.secondItemId)) {
-                    // average is 1800, max is 2400~
-                    BanksBankStanderScript.previousItemChange = System.currentTimeMillis();
-                    //System.out.println("still processing items");
-                } else {
-                    BanksBankStanderScript.previousItemChange = (System.currentTimeMillis() - 2500);
-                }
-            } else { // Use secondItemIdentifier if secondItemId is null
-                Rs2ItemModel item = Rs2Inventory.get(config.secondItemIdentifier());
-                if (item != null) {
-                    // average is 1800, max is 2400~
-                    BanksBankStanderScript.previousItemChange = System.currentTimeMillis();
-                    //System.out.println("still processing items");
-                } else {
-                    BanksBankStanderScript.previousItemChange = (System.currentTimeMillis() - 2500);
-                }
+            if (banksBankStanderScript != null && banksBankStanderScript.isRunning() && banksBankStanderScript.hasItems()) {
+                // average is 1800, max is 2400~
+                BanksBankStanderScript.previousItemChange = System.currentTimeMillis();
+            } else {
+                BanksBankStanderScript.previousItemChange = (System.currentTimeMillis() - 2500);
             }
         }
     }

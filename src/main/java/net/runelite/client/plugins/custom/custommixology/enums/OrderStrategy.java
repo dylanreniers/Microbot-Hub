@@ -11,7 +11,9 @@ public enum OrderStrategy {
     // Skip singles unless a MAL is offered (then make all); only-singles -> most wanted resin.
     TOTAL_POINTS("Total points"),
     // Only spend effort where the target resin is earned.
-    SINGLE_RESIN("Single resin");
+    SINGLE_RESIN("Single resin"),
+    // Mastering_Mixology_Strategy lookup table: favours lye > mox > aga, keeps aga points low.
+    OPTIMISED_POINT_DISTRIBUTION("Optimise point distribution");
 
     private final String name;
 

@@ -17,7 +17,6 @@ import net.runelite.client.plugins.microbot.questhelper.helpers.mischelpers.farm
 import net.runelite.client.plugins.microbot.util.Rs2InventorySetup;
 import net.runelite.client.plugins.microbot.util.bank.Rs2Bank;
 import net.runelite.client.plugins.microbot.util.bank.enums.BankLocation;
-import net.runelite.client.plugins.microbot.util.gameobject.Rs2GameObject;
 import net.runelite.client.plugins.microbot.util.inventory.Rs2Inventory;
 import net.runelite.client.plugins.microbot.util.inventory.Rs2ItemModel;
 import net.runelite.client.plugins.microbot.api.npc.models.Rs2NpcModel;
@@ -98,6 +97,12 @@ public class CustomHerbrunScript extends Script {
     private boolean compostBinAshWithdrawn = false;
     private boolean compostBinAshAdded = false;
     private int compostBinAttempts = 0;
+
+    /** The between-runs wait happens logged out, so the base readiness gate must let those ticks through. */
+    @Override
+    protected boolean runsWhileLoggedOut() {
+        return timerWaiting;
+    }
 
     public boolean run() {
         mainScheduledFuture = scheduledExecutorService.scheduleWithFixedDelay(() -> {
@@ -447,7 +452,7 @@ public class CustomHerbrunScript extends Script {
     }
 
     private static String getHerbPatchState(TileObject rs2TileObject) {
-        var game_obj = Rs2GameObject.convertToObjectComposition(rs2TileObject, true);
+        var game_obj = Rs2TileObjectModel.compositionOf(rs2TileObject.getId(), true);
         var varbitValue = Microbot.getVarbitValue(game_obj.getVarbitId());
 
         if ((varbitValue >= 0 && varbitValue < 3) ||
@@ -694,12 +699,13 @@ public class CustomHerbrunScript extends Script {
     // --- Shared patch state detection via game object actions ---
 
     private static String getPatchState(TileObject tileObj) {
-        if (Rs2GameObject.hasAction(tileObj, "Rake")) return "Weeds";
-        if (Rs2GameObject.hasAction(tileObj, "Pick")) return "Harvestable";
-        if (Rs2GameObject.hasAction(tileObj, "Harvest")) return "Harvestable";
-        if (Rs2GameObject.hasAction(tileObj, "Clear")) return "Dead";
+        Rs2TileObjectModel model = new Rs2TileObjectModel(tileObj);
+        if (model.hasAction("Rake")) return "Weeds";
+        if (model.hasAction("Pick")) return "Harvestable";
+        if (model.hasAction("Harvest")) return "Harvestable";
+        if (model.hasAction("Clear")) return "Dead";
 
-        var comp = Rs2GameObject.convertToObjectComposition(tileObj, true);
+        var comp = Rs2TileObjectModel.compositionOf(tileObj.getId(), true);
         int varbit = Microbot.getVarbitValue(comp.getVarbitId());
         if (varbit <= 5) return "Empty";
 
@@ -1113,7 +1119,7 @@ public class CustomHerbrunScript extends Script {
 
     /** Resolve the bin's live morph id (its state). Returns -1 if the bin can't be found. */
     private int compostBinMorphId(Rs2TileObjectModel bin) {
-        var comp = Rs2GameObject.convertToObjectComposition(bin, false);
+        var comp = Rs2TileObjectModel.compositionOf(bin.getId(), false);
         return comp == null ? -1 : comp.getId();
     }
 
@@ -1182,9 +1188,9 @@ public class CustomHerbrunScript extends Script {
                 // treats it as "rotting" and never refills. Actions are kept as secondary signals.
                 int id = compostBinMorphId(bin);
                 int count = binFillCount(id);
-                boolean hasTake = Rs2GameObject.hasAction(bin, "Take");
-                boolean hasOpen = Rs2GameObject.hasAction(bin, "Open");
-                boolean hasClose = Rs2GameObject.hasAction(bin, "Close");
+                boolean hasTake = bin.hasAction("Take");
+                boolean hasOpen = bin.hasAction("Open");
+                boolean hasClose = bin.hasAction("Close");
                 log("[Bin] CHECK morphId=" + id + " count=" + count
                         + " take=" + hasTake + " open=" + hasOpen + " close=" + hasClose);
 
@@ -1202,7 +1208,7 @@ public class CustomHerbrunScript extends Script {
                     Rs2Player.waitForWalking();
                     sleepUntil(() -> {
                         Rs2TileObjectModel b = findCompostBin();
-                        return b != null && (Rs2GameObject.hasAction(b, "Take") || Rs2GameObject.hasAction(b, "Close"));
+                        return b != null && (b.hasAction("Take") || b.hasAction("Close"));
                     }, 5000);
                     return false;
                 }
@@ -1242,7 +1248,7 @@ public class CustomHerbrunScript extends Script {
                     Rs2Walker.walkTo(COMPOST_BIN_LOCATION, 6);
                     return false;
                 }
-                if (!Rs2GameObject.hasAction(bin, "Take")) {
+                if (!bin.hasAction("Take")) {
                     if (Rs2Inventory.hasItem(ItemID.BUCKET_EMPTY)) {
                         depositEmptyBucketsToLeprechaun();
                         return false;
@@ -1261,8 +1267,11 @@ public class CustomHerbrunScript extends Script {
                 if (ensureExchangeClosed()) return false;
                 CustomHerbrunPlugin.status = "Collecting compost";
                 bin.click("Take");
-                sleepUntil(() -> !Rs2Inventory.hasItem(ItemID.BUCKET_EMPTY)
-                        || !Rs2GameObject.hasAction(findCompostBin(), "Take"), 60000);
+                sleepUntil(() -> {
+                    Rs2TileObjectModel currentBin = findCompostBin();
+                    return !Rs2Inventory.hasItem(ItemID.BUCKET_EMPTY)
+                            || currentBin == null || !currentBin.hasAction("Take");
+                }, 60000);
                 return false;
             }
 
@@ -1362,7 +1371,7 @@ public class CustomHerbrunScript extends Script {
                     return false;
                 }
                 // Ash can only go on a ready (rotted, open) bin — i.e. one offering "Take".
-                if (!Rs2GameObject.hasAction(bin, "Take")) {
+                if (!bin.hasAction("Take")) {
                     compostBinAshAdded = true;
                     compostBinStep = CompostBinStep.COLLECT_COMPOST;
                     return false;
@@ -1422,7 +1431,7 @@ public class CustomHerbrunScript extends Script {
                 bin.click("Close");
                 sleepUntil(() -> {
                     Rs2TileObjectModel b = findCompostBin();
-                    return b == null || !Rs2GameObject.hasAction(b, "Close");
+                    return b == null || !b.hasAction("Close");
                 }, 5000);
                 log("[Bin] Compost bin filled and closed successfully");
                 compostBinStep = CompostBinStep.DONE;

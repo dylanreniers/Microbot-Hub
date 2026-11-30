@@ -1,12 +1,11 @@
 package net.runelite.client.plugins.custom.golemcrafting.actions;
 
 import lombok.extern.slf4j.Slf4j;
-import net.runelite.api.GameObject;
 import net.runelite.api.Skill;
 import net.runelite.api.coords.WorldPoint;
 import net.runelite.client.plugins.custom.golemcrafting.constants.GolemConstants;
 import net.runelite.client.plugins.microbot.Microbot;
-import net.runelite.client.plugins.microbot.util.gameobject.Rs2GameObject;
+import net.runelite.client.plugins.microbot.api.tileobject.models.Rs2TileObjectModel;
 import net.runelite.client.plugins.microbot.util.math.Rs2Random;
 import net.runelite.client.plugins.microbot.util.player.Rs2Player;
 import net.runelite.client.plugins.microbot.util.walker.Rs2Walker;
@@ -91,7 +90,7 @@ public class CraftGolemAction implements GolemAction {
                 return "trip-complete";
             }
             // Prefer a different plinth from the one we just finished, so we don't wait for it to reset.
-            GameObject empty = GolemHelpers.nearestPlinthWithAction(
+            Rs2TileObjectModel empty = GolemHelpers.nearestPlinthWithAction(
                     GolemConstants.ACTION_START, ctx.getLastCompletedPlinth());
             if (empty == null) {
                 ctx.setStatus("Waiting for a free plinth");
@@ -193,7 +192,10 @@ public class CraftGolemAction implements GolemAction {
         }
         ctx.setLastClickSig(sig);
         ctx.setLastCarveMs(now);
-        Rs2GameObject.interact(plinth, action);
+        Rs2TileObjectModel plinthObj = Microbot.getRs2TileObjectCache().query().at(plinth).firstOnClientThread();
+        if (plinthObj != null) {
+            plinthObj.click(action);
+        }
         return action.toLowerCase();
     }
 
@@ -233,7 +235,10 @@ public class CraftGolemAction implements GolemAction {
     private void clickCarve(WorldPoint plinth) {
         String a = currentCarveAction(plinth);
         if (a != null) {
-            Rs2GameObject.interact(plinth, a);
+            Rs2TileObjectModel plinthObj = Microbot.getRs2TileObjectCache().query().at(plinth).firstOnClientThread();
+            if (plinthObj != null) {
+                plinthObj.click(a);
+            }
         }
     }
 

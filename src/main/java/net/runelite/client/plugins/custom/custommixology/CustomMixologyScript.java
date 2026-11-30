@@ -37,6 +37,10 @@ public class CustomMixologyScript extends Script {
     private static final WorldPoint BANK_LOCATION = new WorldPoint(1398, 9313, 0);
     private static final int HOPPER_CAPACITY = 3000;
     private static final int RETORT_PROGRESS_VARBIT = 11327;
+    private static final int ALEMBIC_PROGRESS_VARBIT = 11328;
+    private static final int AGITATOR_VARBIT = 11340;
+    private static final int RETORT_VARBIT = 11341;
+    private static final int ALEMBIC_VARBIT = 11342;
     private static final int MAL_HERBLORE_LEVEL = 81;
 
     // Written by the plugin on the client thread, read by the script thread.
@@ -47,6 +51,7 @@ public class CustomMixologyScript extends Script {
     public volatile int agitatorQuickActionTicks = 0;
     public volatile int agitatorClicks = 0;
     public volatile int alembicQuickActionTicks = 0;
+    public volatile int alembicVfxProgress = -1;
     public volatile boolean retortActive = false;
     public volatile AlchemyObject digweed;
 
@@ -553,6 +558,14 @@ public class CustomMixologyScript extends Script {
             return;
         }
 
+        // Finish a loaded station before loading another, otherwise it alternates between two half-done potions.
+        AlchemyObject loaded = loadedStation();
+        if (loaded != null) {
+            clickStation(loaded);
+            sleepUntil(Rs2Player::isAnimating);
+            return;
+        }
+
         for (CustomPotionOrder order : pendingOrders()) {
             if (Rs2Inventory.hasItem(order.potionType().itemId())) {
                 processPotion(order.potionModifier(), order.potionType());
@@ -589,8 +602,11 @@ public class CustomMixologyScript extends Script {
         }
 
         if (alembicQuickActionTicks > 0 && config.useQuickActionOnAlembic()) {
+            int progress = Microbot.getVarbitValue(ALEMBIC_PROGRESS_VARBIT);
             clickStation(AlchemyObject.ALEMBIC);
             alembicQuickActionTicks = 0;
+            // Timing probe: the bonus window isn't a fixed progress value, so record where the vfx and click fall.
+            Microbot.log("[Alembic] vfx at progress " + alembicVfxProgress + ", clicked at " + progress);
             return;
         }
 
@@ -616,6 +632,14 @@ public class CustomMixologyScript extends Script {
                 useOrClickStation(AlchemyObject.ALEMBIC, potionType, 11638, 11637);
                 break;
         }
+    }
+
+    // The station varbits hold the loaded potion type (+1) until the potion is finished.
+    private static AlchemyObject loadedStation() {
+        if (Microbot.getVarbitValue(AGITATOR_VARBIT) != 0) return AlchemyObject.AGITATOR;
+        if (Microbot.getVarbitValue(RETORT_VARBIT) != 0) return AlchemyObject.RETORT;
+        if (Microbot.getVarbitValue(ALEMBIC_VARBIT) != 0) return AlchemyObject.ALEMBIC;
+        return null;
     }
 
     private static void useOrClickStation(AlchemyObject station, PotionType potionType, int... loadedAnimations) {

@@ -87,6 +87,16 @@ public class BanksBankStanderScript extends Script {
         return true;
     }
 
+    public boolean hasConfiguredItem(Integer itemId, String identifier) {
+        if (itemId != null) {
+            return Rs2Inventory.hasItem(itemId);
+        }
+        if (identifier != null && !identifier.isBlank()) {
+            return Rs2Inventory.hasItem(identifier);
+        }
+        return false;
+    }
+
     public boolean hasItems() {
         // If none of the items is required, just return false.
         if (config.firstItemQuantity() <= 0
@@ -104,26 +114,22 @@ public class BanksBankStanderScript extends Script {
 
         // Check first item if needed
         if (config.firstItemQuantity() > 0) {
-            System.out.println("Checking first item.");
-            firstOK = Rs2Inventory.hasItem(firstItemId);
+            firstOK = hasConfiguredItem(firstItemId, config.firstItemIdentifier());
         }
 
         // Check second item if needed
         if (config.secondItemQuantity() > 0) {
-            System.out.println("Checking second item.");
-            secondOK = Rs2Inventory.hasItem(secondItemId);
+            secondOK = hasConfiguredItem(secondItemId, config.secondItemIdentifier());
         }
 
         // Check third item if needed
         if (config.thirdItemQuantity() > 0) {
-            System.out.println("Checking third item.");
-            thirdOK = Rs2Inventory.hasItem(thirdItemId);
+            thirdOK = hasConfiguredItem(thirdItemId, config.thirdItemIdentifier());
         }
 
         // Check fourth item if needed
         if (config.fourthItemQuantity() > 0) {
-            System.out.println("Checking fourth item.");
-            fourthOK = Rs2Inventory.hasItem(fourthItemId);
+            fourthOK = hasConfiguredItem(fourthItemId, config.fourthItemIdentifier());
         }
 
         // Only return true if all required items were found
@@ -154,10 +160,10 @@ public class BanksBankStanderScript extends Script {
                 checkForAmulet();
             }
 
-            depositUnwantedItems(firstItemId, config.firstItemQuantity());
-            depositUnwantedItems(secondItemId, config.secondItemQuantity());
-            depositUnwantedItems(thirdItemId, config.thirdItemQuantity());
-            depositUnwantedItems(fourthItemId, config.fourthItemQuantity());
+            depositUnwantedItems(firstItemId, config.firstItemIdentifier(), config.firstItemQuantity());
+            depositUnwantedItems(secondItemId, config.secondItemIdentifier(), config.secondItemQuantity());
+            depositUnwantedItems(thirdItemId, config.thirdItemIdentifier(), config.thirdItemQuantity());
+            depositUnwantedItems(fourthItemId, config.fourthItemIdentifier(), config.fourthItemQuantity());
 
 
             // Checking that we have enough items in the bank
@@ -220,7 +226,7 @@ public class BanksBankStanderScript extends Script {
 
         // using our items from the config string and the selected interaction order.
         timeValue = System.currentTimeMillis();
-        interactOrder(firstItemId);
+        interactOrder(firstItemId, config.firstItemIdentifier());
         randomNum = calculateSleepDuration(0.5);
         if (System.currentTimeMillis() - timeValue < randomNum) {
             sleep((int) (randomNum - (System.currentTimeMillis() - timeValue)));
@@ -229,7 +235,7 @@ public class BanksBankStanderScript extends Script {
         }
         if (config.secondItemQuantity() > 0) {
             timeValue = System.currentTimeMillis();
-            interactOrder(secondItemId);
+            interactOrder(secondItemId, config.secondItemIdentifier());
             randomNum = calculateSleepDuration(0.5);
             if (System.currentTimeMillis() - timeValue < randomNum) {
                 sleep((int) (randomNum - (System.currentTimeMillis() - timeValue)));
@@ -247,37 +253,41 @@ public class BanksBankStanderScript extends Script {
             previousItemChange = System.currentTimeMillis();
             sleep(100); // Short delay to ensure prompt processing
             isWaitingForPrompt = false; // Ensure prompt flag is reset
-            if (secondItemId != null) {
-                if (config.amuletOfChemistry()) {
-                    sleepUntil(() -> !Rs2Inventory.hasItem(secondItemId) || (!Rs2Equipment.isWearing(ItemID.AMULET_OF_CHEMISTRY) && !Rs2Equipment.isWearing(ItemID.AMULET_OF_CHEMISTRY_IMBUED_CHARGED)), 40000);
-                    sleep(calculateSleepDuration(1));
-                    checkForAmulet();
-//                    if(Rs2Bank.isOpen()) {
-//                        Rs2Bank.closeBank();
-//                    }
-                } else {
-                    sleepUntil(() -> !Rs2Inventory.hasItem(secondItemId), 40000);
-                }
+            if (config.amuletOfChemistry()) {
+                sleepUntil(() -> !hasItems() || (!Rs2Equipment.isWearing(ItemID.AMULET_OF_CHEMISTRY) && !Rs2Equipment.isWearing(ItemID.AMULET_OF_CHEMISTRY_IMBUED_CHARGED)), 40000);
+                sleep(calculateSleepDuration(1));
+                checkForAmulet();
             } else {
-                sleepUntil(() -> !Rs2Inventory.hasItem(config.secondItemIdentifier()), 40000);
+                sleepUntil(() -> !hasItems(), 40000);
             }
             sleep(calculateSleepDuration(1));
+        }
+        if (!hasItems()) {
+            fetchItems();
         }
         return true;
     }
 
-    public void interactOrder(Integer itemId) {
-        if (itemId == null) return;
-        if (secondItemId == null && thirdItemId == null && fourthItemId == null && Rs2Inventory.hasItemAmount(itemId, config.firstItemQuantity())) {
+    public void interactOrder(Integer itemId, String identifier) {
+        if (itemId == null && (identifier == null || identifier.isBlank())) return;
+        boolean onlyFirstConfigured = config.secondItemQuantity() <= 0 && config.thirdItemQuantity() <= 0 && config.fourthItemQuantity() <= 0;
+        boolean hasAmount = itemId != null ? Rs2Inventory.hasItemAmount(itemId, config.firstItemQuantity()) : Rs2Inventory.hasItemAmount(identifier, config.firstItemQuantity());
+        if (onlyFirstConfigured && hasAmount) {
             //Process inventory quickly (cleaning herbs)
-            for (Rs2ItemModel itemToInteract : inventorySlots) {
-                if (itemToInteract != null) {
-                    Rs2Inventory.interact(itemToInteract, config.menu());
+            if (inventorySlots != null) {
+                for (Rs2ItemModel itemToInteract : inventorySlots) {
+                    if (itemToInteract != null) {
+                        Rs2Inventory.interact(itemToInteract, config.menu());
+                    }
                 }
+                sleepUntilTick(1);
             }
-            sleepUntilTick(1);
         } else {
-            Rs2Inventory.interact(itemId, config.menu());
+            if (itemId != null) {
+                Rs2Inventory.interact(itemId, config.menu());
+            } else {
+                Rs2Inventory.interact(identifier, config.menu());
+            }
         }
     }
 
@@ -386,8 +396,8 @@ public class BanksBankStanderScript extends Script {
         }
     }
 
-    private void depositUnwantedItems(Integer itemId, int quantityMax) {
-        if (itemId == null) return;
+    private void depositUnwantedItems(Integer itemId, String identifier, int quantityMax) {
+        if (itemId == null && (identifier == null || identifier.isBlank())) return;
         if (config.depositAll() && Rs2Inventory.emptySlotCount() < 28) {
             timeValue = System.currentTimeMillis();
             Rs2Bank.depositAll();
@@ -415,8 +425,14 @@ public class BanksBankStanderScript extends Script {
             }
         }
 
-        if (!Rs2Inventory.hasItemAmount(itemId, quantityMax, true)) {
-            Rs2Bank.depositAll(itemId);
+        if (itemId != null) {
+            if (!Rs2Inventory.hasItemAmount(itemId, quantityMax, true)) {
+                Rs2Bank.depositAll(itemId);
+            }
+        } else if (identifier != null && !identifier.isBlank()) {
+            if (!Rs2Inventory.hasItemAmount(identifier, quantityMax, false, true)) {
+                Rs2Bank.depositAll(identifier);
+            }
         }
 
         // and here we just deposit anything that doesn't match our item entries
@@ -426,7 +442,7 @@ public class BanksBankStanderScript extends Script {
                 if (Rs2Inventory.hasItem(fourthItemId)) {
                     bankExcept.add(fourthItemId);
                 }
-            } else {
+            } else if (config.fourthItemIdentifier() != null && !config.fourthItemIdentifier().isBlank()) {
                 if (Rs2Inventory.hasItem(config.fourthItemIdentifier())) {
                     bankExcept.add(Rs2Inventory.get(config.fourthItemIdentifier()).getId());
                 }
@@ -437,7 +453,7 @@ public class BanksBankStanderScript extends Script {
                 if (Rs2Inventory.hasItem(thirdItemId)) {
                     bankExcept.add(thirdItemId);
                 }
-            } else {
+            } else if (config.thirdItemIdentifier() != null && !config.thirdItemIdentifier().isBlank()) {
                 if (Rs2Inventory.hasItem(config.thirdItemIdentifier())) {
                     bankExcept.add(Rs2Inventory.get(config.thirdItemIdentifier()).getId());
                 }
@@ -448,7 +464,7 @@ public class BanksBankStanderScript extends Script {
                 if (Rs2Inventory.hasItem(secondItemId)) {
                     bankExcept.add(secondItemId);
                 }
-            } else {
+            } else if (config.secondItemIdentifier() != null && !config.secondItemIdentifier().isBlank()) {
                 if (Rs2Inventory.hasItem(config.secondItemIdentifier())) {
                     bankExcept.add(Rs2Inventory.get(config.secondItemIdentifier()).getId());
                 }
@@ -459,7 +475,7 @@ public class BanksBankStanderScript extends Script {
                 if (Rs2Inventory.hasItem(firstItemId)) {
                     bankExcept.add(firstItemId);
                 }
-            } else {
+            } else if (config.firstItemIdentifier() != null && !config.firstItemIdentifier().isBlank()) {
                 if (Rs2Inventory.hasItem(config.firstItemIdentifier())) {
                     bankExcept.add(Rs2Inventory.get(config.firstItemIdentifier()).getId());
                 }

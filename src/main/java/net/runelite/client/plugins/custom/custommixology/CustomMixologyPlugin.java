@@ -42,7 +42,7 @@ import java.util.*;
 @Slf4j
 @UnderDevelopment
 public class CustomMixologyPlugin extends Plugin {
-    public final static String version = "1.1.0";
+    public final static String version = "1.2.3";
 
     @Inject
     private Client client;
@@ -59,6 +59,7 @@ public class CustomMixologyPlugin extends Plugin {
     private final Map<AlchemyObject, HighlightedObject> highlightedObjects = new LinkedHashMap();
     private boolean inLab = false;
     private PotionType alembicPotionType;
+    private int alembicProgress;
     private PotionType agitatorPotionType;
     private PotionType retortPotionType;
 
@@ -182,6 +183,7 @@ public class CustomMixologyPlugin extends Plugin {
                 mixologyScript.agitatorQuickActionTicks = 2;
             }
         } else if (varbitId == 11328) {
+            this.alembicProgress = value;
             if (mixologyScript.alembicQuickActionTicks == 1) {
                 mixologyScript.alembicQuickActionTicks = 0;
             }
@@ -192,6 +194,7 @@ public class CustomMixologyPlugin extends Plugin {
     public void onGraphicsObjectCreated(GraphicsObjectCreated event) {
         int spotAnimId = event.getGraphicsObject().getId();
         if (spotAnimId == 2955 && this.alembicPotionType != null) {
+            mixologyScript.alembicVfxProgress = this.alembicProgress;
             mixologyScript.alembicQuickActionTicks = 1;
         }
 

@@ -15,6 +15,7 @@ import net.runelite.client.plugins.microbot.birdhouseruns.FornBirdhouseRunsPlugi
 import net.runelite.client.plugins.microbot.cgprep.CgPrepPlugin;
 import net.runelite.client.plugins.microbot.farmtreerun.FarmTreeRunPlugin;
 import net.runelite.client.plugins.microbot.housetab.HouseTabPlugin;
+import net.runelite.client.plugins.microbot.mixology.MixologyPlugin;
 import net.runelite.client.plugins.microbot.sailing.MSailingPlugin;
 
 import net.runelite.client.plugins.agility.AgilityPlugin;
@@ -25,6 +26,7 @@ import net.runelite.client.plugins.microbot.herbrun.HerbrunPlugin;
 import net.runelite.client.plugins.microbot.mmcaves.MmCavesPlugin;
 import net.runelite.client.plugins.microbot.sulphurnaguafigther.SulphurNaguaPlugin;
 import net.runelite.client.plugins.microbot.tempoross.TemporossPlugin;
+import net.runelite.client.plugins.microbot.toweroflife_creaturecreation.TowerOfLifeCCPlugin;
 import net.runelite.client.plugins.microbot.varrockanvil.VarrockAnvilPlugin;
 import net.runelite.client.plugins.microbot.woodcutting.AutoWoodcuttingPlugin;
 
@@ -53,6 +55,9 @@ public class Microbot
 			FarmTreeRunPlugin.class,
 			BanksBankStanderPlugin.class,
 			AutoBankStanderPlugin.class,
+			TowerOfLifeCCPlugin.class,
+			FornBirdhouseRunsPlugin.class,
+			MixologyPlugin.class
 //			CgPrepPlugin.class
 	};
 

@@ -104,7 +104,7 @@ class SalvagingScriptTest {
     void depositSalvageOrDropUsesStationOnBoat() throws Exception {
         var station = mock(Rs2TileObjectModel.class);
         var config = configWithDropItems("Small salvage");
-        var script = new SalvagingScript(null, null, null);
+        var script = new SalvagingScript(null, null, null, null);
         var thread = clientThreadFinding(station);
         String previousStatus = Microbot.status;
 
@@ -127,7 +127,7 @@ class SalvagingScriptTest {
     @Test
     void depositSalvageOrDropDropsListedSalvageWhenBoatHasNoStation() throws Exception {
         var config = configWithDropItems("Small salvage");
-        var script = new SalvagingScript(null, null, null);
+        var script = new SalvagingScript(null, null, null, null);
         var thread = clientThreadFinding(null);
         String previousStatus = Microbot.status;
 
@@ -149,7 +149,7 @@ class SalvagingScriptTest {
     @Test
     void depositSalvageOrDropWaitsWhenNothingListedIsInInventory() throws Exception {
         var config = configWithDropItems("Oyster pearls, Casket");
-        var script = new SalvagingScript(null, null, null);
+        var script = new SalvagingScript(null, null, null, null);
         var thread = clientThreadFinding(null);
         String previousStatus = Microbot.status;
 
@@ -179,7 +179,7 @@ class SalvagingScriptTest {
     @Test
     void inventoryHasCleanupWorkIgnoresPartialDropListMatches() throws Exception {
         var config = configWithDropItems("plank, oak plank");
-        var script = new SalvagingScript(null, null, null);
+        var script = new SalvagingScript(null, null, null, null);
 
         try (MockedStatic<Rs2Inventory> inventory = mockStatic(Rs2Inventory.class)) {
             inventory.when(() -> Rs2Inventory.hasItem("plank")).thenReturn(true);
@@ -192,7 +192,7 @@ class SalvagingScriptTest {
     @Test
     void inventoryHasCleanupWorkFindsExactDropListMatches() throws Exception {
         var config = configWithDropItems("plank, oak plank");
-        var script = new SalvagingScript(null, null, null);
+        var script = new SalvagingScript(null, null, null, null);
 
         try (MockedStatic<Rs2Inventory> inventory = mockStatic(Rs2Inventory.class)) {
             inventory.when(() -> Rs2Inventory.hasItem(new String[]{"plank", "oak plank"}, true)).thenReturn(true);

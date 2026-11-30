@@ -3,7 +3,7 @@ package net.runelite.client.plugins.custom.mahoganyhomes;
 import lombok.Setter;
 import net.runelite.api.GameObject;
 import net.runelite.api.Player;
-import net.runelite.client.plugins.microbot.util.gameobject.Rs2GameObject;
+import net.runelite.client.plugins.microbot.api.tileobject.models.Rs2TileObjectModel;
 import net.runelite.client.ui.overlay.OverlayLayer;
 import net.runelite.client.ui.overlay.OverlayMenuEntry;
 import net.runelite.client.ui.overlay.OverlayPanel;
@@ -126,6 +126,8 @@ class MahoganyHomesOverlay extends OverlayPanel {
     }
 
     private void addObjectLine(final GameObject left) {
-        panelComponent.getChildren().add(LineComponent.builder().left(Rs2GameObject.convertGameObjectToObjectComposition(left).getName()).right(": " + Objects.requireNonNull(Hotspot.getByObjectId(left.getId())).getRequiredAction()).build());
+        var comp = Rs2TileObjectModel.compositionOf(left.getId());
+        String name = comp != null ? comp.getName() : "Unknown";
+        panelComponent.getChildren().add(LineComponent.builder().left(name).right(": " + Objects.requireNonNull(Hotspot.getByObjectId(left.getId())).getRequiredAction()).build());
     }
 }

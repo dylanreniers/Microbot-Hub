@@ -21,8 +21,8 @@ import net.runelite.api.coords.WorldPoint;
 import net.runelite.client.plugins.microbot.Microbot;
 import net.runelite.client.plugins.microbot.Script;
 import net.runelite.client.plugins.microbot.util.equipment.Rs2Equipment;
+import net.runelite.client.plugins.microbot.api.tileobject.models.Rs2TileObjectModel;
 import net.runelite.client.plugins.microbot.util.antiban.Rs2AntibanSettings;
-import net.runelite.client.plugins.microbot.util.gameobject.Rs2GameObject;
 import net.runelite.client.plugins.microbot.util.inventory.Rs2Inventory;
 import net.runelite.client.plugins.microbot.util.inventory.Rs2ItemModel;
 import net.runelite.client.plugins.microbot.api.npc.models.Rs2NpcModel;
@@ -3761,10 +3761,9 @@ public class CustomGauntletScript extends Script {
         int minY = Integer.MAX_VALUE, maxY = Integer.MIN_VALUE;
         int found = 0, total = 0;
         List<int[]> barriers = new ArrayList<>();
-        for (Tile tile : Rs2GameObject.getTiles()) {
-            if (!tileHasBarrier(tile)) continue;
+        for (Rs2TileObjectModel barrier : Microbot.getRs2TileObjectCache().query().where(o -> BARRIER_IDS.contains(o.getId())).toList()) {
             total++;
-            LocalPoint lp = tile.getLocalLocation();
+            LocalPoint lp = barrier.getLocalLocation();
             if (lp == null) continue;
             int sx = lp.getSceneX(), sy = lp.getSceneY();
             // Ignore maze barriers elsewhere in the instance — only the ones around this arena count.

@@ -4,7 +4,7 @@ import lombok.extern.slf4j.Slf4j;
 import net.runelite.api.coords.WorldPoint;
 import net.runelite.client.plugins.custom.golemcrafting.constants.GolemConstants;
 import net.runelite.client.plugins.microbot.Microbot;
-import net.runelite.client.plugins.microbot.util.gameobject.Rs2GameObject;
+import net.runelite.client.plugins.microbot.api.tileobject.models.Rs2TileObjectModel;
 import net.runelite.client.plugins.microbot.util.player.Rs2Player;
 import net.runelite.client.plugins.microbot.util.walker.Rs2Walker;
 
@@ -88,7 +88,7 @@ public class MineSunstoneAction implements GolemAction {
             if (GolemHelpers.isBusy()) {
                 return "mining";
             }
-            return Rs2GameObject.interact(GolemConstants.SUNSTONE_MONOLITH, GolemConstants.ACTION_MINE)
+            return Microbot.getRs2TileObjectCache().query().interact(GolemConstants.SUNSTONE_MONOLITH, GolemConstants.ACTION_MINE)
                     ? "mine-monolith" : "mine-monolith-fail";
         }
 
@@ -126,7 +126,10 @@ public class MineSunstoneAction implements GolemAction {
             int xpBefore = miningXp();
 
             // 1. One click — walks (if needed) and mines.
-            Rs2GameObject.interact(cur, GolemConstants.ACTION_MINE);
+            Rs2TileObjectModel curRock = GolemHelpers.rockAt(cur);
+            if (curRock != null) {
+                curRock.click(GolemConstants.ACTION_MINE);
+            }
             ctx.setLastRock(cur);
 
             // 2. Wait until we've arrived next to this rock and stopped moving.
@@ -138,9 +141,9 @@ public class MineSunstoneAction implements GolemAction {
 
             // 3. Hover the next rock while this one is being mined.
             WorldPoint nextTile = GolemConstants.ROCK_ROTATION[(ctx.getRockIndex() + 1) % len];
-            net.runelite.api.TileObject nextRock = GolemHelpers.rockAt(nextTile);
+            Rs2TileObjectModel nextRock = GolemHelpers.rockAt(nextTile);
             if (nextRock != null) {
-                Rs2GameObject.hoverOverObject(nextRock);
+                nextRock.hover();
             }
 
             // 4. Wait for this rock's XP drop (a sunstone), then advance. The cap only fires on an empty

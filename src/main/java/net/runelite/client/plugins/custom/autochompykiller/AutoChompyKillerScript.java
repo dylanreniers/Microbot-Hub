@@ -2,15 +2,14 @@ package net.runelite.client.plugins.custom.autochompykiller;
 
 import lombok.extern.slf4j.Slf4j;
 import net.runelite.api.EquipmentInventorySlot;
-import net.runelite.api.GameObject;
 import net.runelite.api.gameval.ItemID;
 import net.runelite.api.gameval.NpcID;
 import net.runelite.api.gameval.ObjectID;
 import net.runelite.client.plugins.microbot.Microbot;
 import net.runelite.client.plugins.microbot.Script;
+import net.runelite.client.plugins.microbot.api.tileobject.models.Rs2TileObjectModel;
 import net.runelite.client.plugins.microbot.util.coords.Rs2WorldPoint;
 import net.runelite.client.plugins.microbot.util.equipment.Rs2Equipment;
-import net.runelite.client.plugins.microbot.util.gameobject.Rs2GameObject;
 import net.runelite.client.plugins.microbot.util.inventory.Rs2Inventory;
 import net.runelite.client.plugins.microbot.util.npc.Rs2Npc;
 import net.runelite.client.plugins.microbot.util.npc.Rs2NpcModel;
@@ -252,7 +251,7 @@ public class AutoChompyKillerScript extends Script {
                     case FILLING_BELLOWS:
                         log.info("State: FILLING_BELLOWS");
                         Microbot.status = "Filling bellows";
-                        if (Rs2GameObject.interact(ObjectID.SWAMPBUBBLES, "Suck")) {
+                        if (Microbot.getRs2TileObjectCache().query().interact(ObjectID.SWAMPBUBBLES, "Suck")) {
                             boolean completed = sleepUntil(() -> !Rs2Player.isAnimating() && !Rs2Player.isInteracting(), 5000);
                             if (completed) {
                                 log.info("Successfully filled bellows");
@@ -441,13 +440,13 @@ public class AutoChompyKillerScript extends Script {
     }
 
     public void handleCantReachBubbles() {
-        List<GameObject> bubbles = Rs2GameObject.getGameObjects(obj -> obj.getId() == ObjectID.SWAMPBUBBLES);
+        List<Rs2TileObjectModel> bubbles = Microbot.getRs2TileObjectCache().query().withId(ObjectID.SWAMPBUBBLES).toList();
         if (bubbles != null && !bubbles.isEmpty()) {
             Random rand = new Random();
-            GameObject bubble = bubbles.get(rand.nextInt(bubbles.size()));
+            Rs2TileObjectModel bubble = bubbles.get(rand.nextInt(bubbles.size()));
 
             if (bubble != null) {
-                Rs2GameObject.interact(bubble, "Suck");
+                bubble.click("Suck");
                 sleepUntil(() -> !Rs2Player.isAnimating() && !Rs2Player.isInteracting());
                 state = AutoChompyKillerState.INFLATING;
             } else {
