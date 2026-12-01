@@ -735,9 +735,9 @@ public class AutoFarmerScript extends Script {
             }
             if (Microbot.isLoggedIn() && !Microbot.pauseAllScripts.get()
                     && !net.runelite.client.plugins.microbot.ScriptPauseController.isPaused()
-                    && config.useLampsOnFarming() && farmingLamp.handle()) {
+                    && farmingLamp.handle(config.xpLampSkill())) {
                 if (patchWorkStarted) patchStartedAt = System.currentTimeMillis();
-                AutoFarmerPlugin.status = "Using event XP reward on Farming";
+                AutoFarmerPlugin.status = "Using event XP reward on " + config.xpLampSkill();
                 return;
             }
             if (handlePreposition()) return;
@@ -776,8 +776,8 @@ public class AutoFarmerScript extends Script {
                 }
             }
             if (!super.run()) return;
-            if (config.smoothMouse() && Microbot.naturalMouse != null) mouseFeel.enable(Microbot.naturalMouse.nature);
-            else mouseFeel.restore();
+            mouseFeel.apply(Microbot.naturalMouse == null ? null : Microbot.naturalMouse.nature,
+                    config.mouseMotionMode());
             if (System.currentTimeMillis() < nextRunAt) {
                 AutoFarmerPlugin.status = waitReason + "; next check in " + ((nextRunAt - System.currentTimeMillis()) / 1000) + "s";
                 return;

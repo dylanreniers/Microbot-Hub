@@ -10,6 +10,7 @@ import net.runelite.client.plugins.microbot.Microbot;
 import net.runelite.client.plugins.microbot.api.tileobject.models.Rs2TileObjectModel;
 import net.runelite.client.plugins.microbot.droefficientwalker.support.banking.Rs2WalkerBankingPlanner;
 import net.runelite.client.plugins.microbot.globval.enums.InterfaceTab;
+import net.runelite.client.plugins.microbot.droefficientwalker.support.CaveAccessRequirements;
 import net.runelite.client.plugins.microbot.shortestpath.Transport;
 import net.runelite.client.plugins.microbot.droefficientwalker.support.Rs2TransportEdge;
 import net.runelite.client.plugins.microbot.droefficientwalker.support.TransportResources;
@@ -178,6 +179,7 @@ final class NetworkTransportSupport
     // let the NPC interaction server-walk the final few tiles instead of waiting on the catalogue
     // origin or letting the generic object executor see Elkoy's synthetic id=-1 edge.
     private static final int ELKOY_INTERACT_RADIUS = 6;
+    private static final int TRANSPORT_NPC_HANDOFF_RADIUS = 4;
     private static final int ELKOY_NPC_WALK_RADIUS = 20;
     private static final long ELKOY_LOAD_WAIT_MS = 4_000L;
     private static final long ELKOY_LANDING_WAIT_MS = 10_000L;
@@ -289,6 +291,7 @@ final class NetworkTransportSupport
     private static final int CHARTER_ORIGIN_RADIUS = 10;
     private static final int LANDING_RADIUS = 8;
     private static final long EXECUTION_TIMEOUT_MS = 75_000L;
+    private static final WorldPoint PORT_PISCARILIUS_LANDING = new WorldPoint(1824, 3695, 1);
     private static final long SHARED_TRANSPORT_LANDING_WAIT_MS = 2_000L;
 
     // Current Dro grouping/minigame interface components (same interface used by Rs2Walker).
@@ -493,6 +496,7 @@ final class NetworkTransportSupport
             {
                 requestTarget = target;
                 tzhaarDoorFailure=null;
+                shantayWaterskinFailure = null;
                 // A failed house interaction is not a permanent account capability loss.
                 failedSharedEdges.removeIf(key -> key.contains(":Max POH:"));
                 wildernessObeliskHops = 0;
@@ -537,10 +541,12 @@ final class NetworkTransportSupport
      */
     private volatile String tzhaarDoorFailure;
     String tzhaarDoorFailure(){return tzhaarDoorFailure;}
+    private volatile String shantayWaterskinFailure;
+    String shantayWaterskinFailure() { return shantayWaterskinFailure; }
 
     boolean beforeEngineTick()
     {
-        if(tzhaarDoorFailure!=null)return true;
+        if(tzhaarDoorFailure!=null || shantayWaterskinFailure != null)return true;
         if (!installed)
         {
             return false;
@@ -899,6 +905,7 @@ final class NetworkTransportSupport
     void cancel()
     {
         tzhaarDoorFailure=null;
+        shantayWaterskinFailure = null;
         obeliskReplan = false;
         stickySwampBankRetry = false;
         stickySwampBankJourney = false;
@@ -1736,7 +1743,9 @@ final class NetworkTransportSupport
                     boolean recordedSurfaceLink = StickySwampExit.zipline(source) || MagicAxesHutTransports.isEntry(source)
                         || TzhaarAccess.isLink(source) || WeissBoulderAccess.isLink(source)
                         || TemporossAccess.isArenaShortcut(source)
-                        || TirannwnObstacleSupport.isRecordedSurfaceLink(source);
+                        || TirannwnObstacleSupport.isRecordedSurfaceLink(source)
+                        || ShantayPassAccess.isPass(source)
+                        || source.getObjectId() == 2185;
                     if ((!standardShared && !underground && !lunarPlain && !moonclanSpell && !recordedSurfaceLink)
                         || !TransportExecutionRegistry.canExecute(source))
                     {
@@ -1766,12 +1775,15 @@ final class NetworkTransportSupport
         Set<String> maintainedObjects = new HashSet<>();
         for (Transport source : sharedCatalog)
         {
-            if (isUndergroundObjectTransport(source) || isLunarNetworkPlainTransport(source) || WebTravel.isWeb(source) || TzhaarAccess.isLink(source))
+            if (isUndergroundObjectTransport(source) || isLunarNetworkPlainTransport(source)
+                || WebTravel.isWeb(source) || TzhaarAccess.isLink(source)
+                || ShantayPassAccess.isPass(source) || source.getObjectId() == 2185)
                 maintainedObjects.add(catalogEdgeKey(source.getOrigin(), source.getDestination(),
                     source.getAction(), source.getName(), source.getObjectId()));
         }
         merged.removeIf(existing -> ApeAtollTransports.replacesTravel(transportInt(existing, transportObjectIdField),
             transportWorldPoint(existing, transportOriginField)) || MotherlodeTransports.replaces(transportInt(existing, transportObjectIdField),
+            transportWorldPoint(existing, transportOriginField)) || ShantayPassAccess.replacesPreservedEdge(transportInt(existing, transportObjectIdField),
             transportWorldPoint(existing, transportOriginField)) || maintainedObjects.contains(catalogEdgeKey(
             transportWorldPoint(existing, transportOriginField),
             transportWorldPoint(existing, transportDestinationField),
@@ -1869,12 +1881,49 @@ final class NetworkTransportSupport
 
     private boolean sharedRequirementsSatisfiedNow(Transport source, boolean planning)
     {
-        if (LumbridgeSwampCaveAccess.isEntrance(source)
-            && !(planning ? caveLightAvailable : CaveLightSource.hasLight())) return false;
+        if (LumbridgeSwampCaveAccess.isEntrance(source))
+        {
+            if (!(planning ? caveLightAvailable : CaveLightSource.hasLight())
+                || Microbot.getVarbitValue(CaveAccessRequirements.SWAMP_CAVES_ROPED_VARBIT) != 1)
+            {
+                return false;
+            }
+        }
+        if (CaveAccessRequirements.isKalphiteLairRopeEdge(source)
+            && Microbot.getVarbitValue(CaveAccessRequirements.KALPHITE_ROPE_1_VARBIT) != 1
+            && Microbot.getVarbitValue(CaveAccessRequirements.DESERT_DIARY_HARD_VARBIT) != 1)
+        {
+            return false;
+        }
+        if (CaveAccessRequirements.isDorgeshKaanKalphiteTunnel(source)
+            && (Rs2Player.getQuestState(Quest.DEATH_TO_THE_DORGESHUUN) != QuestState.FINISHED
+                || !(planning ? caveLightAvailable : CaveLightSource.hasLight())))
+        {
+            return false;
+        }
+        if (CaveAccessRequirements.isDorgeshKaanDoor(source)
+            && Rs2Player.getQuestState(Quest.DEATH_TO_THE_DORGESHUUN) != QuestState.FINISHED)
+        {
+            return false;
+        }
+        if (ShantayPassAccess.isPass(source))
+        {
+            return ShantayPassAccess.requirementsSatisfied(
+                source,
+                ShantayPassAccess.hasDesertDiaryElite(),
+                Rs2Inventory.itemQuantity(ItemID.SHANTAY_PASS),
+                Rs2Inventory.itemQuantity(COINS),
+                ShantayPassAccess.hasFilledWaterskin());
+        }
+        if (source.getObjectId() == 2185 && !undergroundUnlocksSatisfied(source))
+        {
+            return false;
+        }
         // This is the recorded long approach. The Trollheim teleport approach never
         // passes through this door and keeps its own spell/tablet requirements.
         if (isTrollStrongholdSecretEntrance(source)
-            && Rs2Player.getQuestState(Quest.TROLL_STRONGHOLD) != QuestState.FINISHED) return false;
+            && (Rs2Player.getQuestState(Quest.TROLL_STRONGHOLD) != QuestState.FINISHED
+                || !undergroundUnlocksSatisfied(source))) return false;
         if (source.getType() == TransportType.TELEPORTATION_LEVER
             && (!config.allowWildernessTravel() || !config.useWildernessLevers()
                 || !client.getWorldType().contains(WorldType.MEMBERS))) return false;
@@ -1986,13 +2035,13 @@ final class NetworkTransportSupport
                 requirement.getVarplayerId(), requirement.getValue(), comparator));
         }
 
-        boolean underground = isUndergroundObjectTransport(source);
+        boolean bypassEnginePredicates = isUndergroundObjectTransport(source) || ShantayPassAccess.isPass(source);
         return transportCtor.newInstance(
             origin, source.getDestination(),
             source.getAction(), source.getName(), source.getObjectId(),
-            skills, Collections.emptyList(), underground ? Collections.emptyList() : varbits,
-            underground ? Collections.emptyList() : varplayers,
-            underground ? Collections.emptyList() : new ArrayList<>(source.getQuests().keySet()),
+            skills, Collections.emptyList(), bypassEnginePredicates ? Collections.emptyList() : varbits,
+            bypassEnginePredicates ? Collections.emptyList() : varplayers,
+            bypassEnginePredicates ? Collections.emptyList() : new ArrayList<>(source.getQuests().keySet()),
             false, new int[0]);
     }
 
@@ -2660,6 +2709,40 @@ final class NetworkTransportSupport
     boolean hasBankBackedAlKharidTollCandidate(WorldPoint target)
     {
         return bankBackedAlKharidTollRequirement(target) > 0;
+    }
+
+    /**
+     * Bank-backed Shantay Pass supply for destinations south of Shantay Pass when neither a pass,
+     * 5 coins nor the Elite Desert Diary are already available.
+     */
+    Map<Integer, Integer> bankBackedShantayPassRequirements(WorldPoint target)
+    {
+        if (!ShantayPassAccess.needsSouthboundEntry(playerLocation(), target)
+            || !ShantayPassAccess.hasFilledWaterskin()
+            || ShantayPassAccess.hasDesertDiaryElite())
+        {
+            return Map.of();
+        }
+        if (Rs2Inventory.hasItem(ItemID.SHANTAY_PASS)
+            || Rs2Inventory.itemQuantity(COINS) >= ShantayPassAccess.PASS_COST)
+        {
+            return Map.of();
+        }
+        if (Rs2Bank.count(ItemID.SHANTAY_PASS) > 0)
+        {
+            return Map.of(ItemID.SHANTAY_PASS, 1);
+        }
+        int missingCoins = Math.max(0, ShantayPassAccess.PASS_COST - Rs2Inventory.itemQuantity(COINS));
+        if (missingCoins > 0 && Rs2Bank.count(COINS) >= missingCoins)
+        {
+            return Map.of(COINS, missingCoins);
+        }
+        return Map.of();
+    }
+
+    boolean hasBankBackedShantayPassCandidate(WorldPoint target)
+    {
+        return !bankBackedShantayPassRequirements(target).isEmpty();
     }
 
     private Object buildNativeGateTransport(WorldPoint origin, WorldPoint destination,
@@ -5190,6 +5273,8 @@ final class NetworkTransportSupport
             // A nearby ladder/portal can be in the next room. Let the native walker
             // open intervening doors and execute earlier obstacles before taking ownership.
             if (transport.getOrigin() != null && !sharedApproachReachable(player, transport)) return false;
+            if (awaitTransportNpc(transport.getType(), player, transport.getOrigin(),
+                () -> sharedTransportTargetLoaded(transport))) return false;
             actionStartedAt = System.currentTimeMillis();
             actionFuture = actionExecutor().submit(() -> executeSharedTransport(transport));
             return true;
@@ -5199,7 +5284,7 @@ final class NetworkTransportSupport
             if (System.currentTimeMillis() - actionStartedAt < EXECUTION_TIMEOUT_MS) return true;
             cancelFuture();
             clearCompleteRoute();
-            failedSharedEdges.add(sharedEdgeKey(transport));
+            suppressSharedEdge(transport, true);
             WorldPoint goal = engineDestination();
             currentSharedTransport = null;
             resetExecution(false);
@@ -5212,12 +5297,18 @@ final class NetworkTransportSupport
         ExecutionResult result = consumeFutureResult();
         WorldPoint goal = engineDestination();
         if(result==ExecutionResult.BANK_OPEN){currentSharedTransport=null;resetExecution(false);return true;}
+        if (result == ExecutionResult.INTERRUPTED)
+        {
+            currentSharedTransport = null;
+            resetExecution(false);
+            return true;
+        }
         if (result != ExecutionResult.SUCCESS)
         {
             stickySwampBankRetry = stickySwampBankJourney && StickySwampExit.zipline(transport)
                 && StickySwampExit.bankTarget(goal);
             clearCompleteRoute();
-            failedSharedEdges.add(sharedEdgeKey(transport));
+            suppressSharedEdge(transport, false);
             debug("shared transport failed and was suppressed for the session: {} {} -> {}",
                 transport.getType(), transport.getOrigin(), transport.getDestination());
         }
@@ -5226,6 +5317,59 @@ final class NetworkTransportSupport
         installedKey = null;
         if (goal != null) replanTarget = goal;
         return true;
+    }
+
+    static boolean awaitTransportNpc(TransportType type, WorldPoint player, WorldPoint origin, BooleanSupplier targetLoaded)
+    {
+        return (type == TransportType.NPC || type == TransportType.SHIP || type == TransportType.BOAT)
+            && origin != null && !near(player, origin, TRANSPORT_NPC_HANDOFF_RADIUS) && !targetLoaded.getAsBoolean();
+    }
+
+    private boolean sharedTransportTargetLoaded(Transport transport)
+    {
+        return transport.getType() != TransportType.NPC && findCatalogObject(transport) != null
+            || findTransportNpc(transport) != null;
+    }
+
+    private static Rs2NpcModel findTransportNpc(Transport transport)
+    {
+        Rs2NpcModel npc = Rs2Npc.getNpc(transport.getObjectId());
+        if (npc == null && transport.getName() != null) npc = Rs2Npc.getNpc(transport.getName());
+        return npc;
+    }
+
+    private void suppressSharedEdge(Transport transport, boolean timedOut)
+    {
+        boolean newlySuppressed = failedSharedEdges.add(sharedEdgeKey(transport));
+        if (transport.getType() != TransportType.CANOE) return;
+        for (Transport source : sharedCatalog)
+        {
+            if (source.getType() == TransportType.CANOE && Objects.equals(source.getOrigin(), transport.getOrigin()))
+                newlySuppressed |= failedSharedEdges.add(sharedEdgeKey(source));
+        }
+        if (newlySuppressed)
+            Microbot.log(canoeStationSuppressedMessage(canoeStationName(transport.getOrigin(), sharedCatalog), timedOut));
+    }
+
+    static String canoeStationName(WorldPoint station, List<Transport> catalog)
+    {
+        if (station == null) return null;
+        return catalog.stream()
+            .filter(source -> source.getType() == TransportType.CANOE && source.getDestination() != null
+                && source.getDisplayInfo() != null && !source.getDisplayInfo().isEmpty()
+                && source.getDestination().distanceTo(station) <= 15)
+            .min(Comparator.comparingInt(source -> source.getDestination().distanceTo(station)))
+            .map(Transport::getDisplayInfo)
+            .orElse(null);
+    }
+
+    static String canoeStationSuppressedMessage(String station, boolean timedOut)
+    {
+        return "Efficient Walker: the canoe trip" + (station == null ? "" : " from " + station)
+            + (timedOut ? " took too long" : " did not finish")
+            + ", so the walker will skip canoes from " + (station == null ? "that station" : station)
+            + " until you hop worlds or log out."
+            + " Canoes need an axe and 12 Woodcutting; longer trips need 27, 42 or 57 Woodcutting.";
     }
 
     private boolean sharedApproachReachable(WorldPoint player, Transport transport)
@@ -5340,6 +5484,21 @@ final class NetworkTransportSupport
                 handle.setAccessible(true);
                 started = Boolean.TRUE.equals(handle.invoke(null, edge));
             }
+            else if (transport.getType() == TransportType.CANOE)
+            {
+                Class<?> executor = Class.forName("net.runelite.client.plugins.microbot.droefficientwalker.support.Rs2WalkerTransports");
+                Method handle = executor.getDeclaredMethod(method, Transport.class);
+                handle.setAccessible(true);
+                BooleanSupplier landed = () -> sharedTransportLanded(playerLocation(), transport);
+                CanoeTrip.Outcome outcome = CanoeTrip.travel(landed,
+                    () -> sharedCanStartFrom(playerLocation(), transport),
+                    () -> !Thread.currentThread().isInterrupted() && !Microbot.pauseAllScripts.get()
+                        && !net.runelite.client.plugins.microbot.util.input.InputArbiter.isHuman(),
+                    () -> invokeCanoeStep(handle, transport),
+                    () -> awaitSharedLanding(transport, landed, sharedLandingTimeout(transport)));
+                if (outcome == CanoeTrip.Outcome.INTERRUPTED) return ExecutionResult.INTERRUPTED;
+                return outcome == CanoeTrip.Outcome.LANDED ? ExecutionResult.SUCCESS : ExecutionResult.FAILED;
+            }
             else if (method != null)
             {
                 Class<?> executor = Class.forName("net.runelite.client.plugins.microbot.droefficientwalker.support.Rs2WalkerTransports");
@@ -5360,6 +5519,18 @@ final class NetworkTransportSupport
             debug("shared transport execution error type={} {} -> {}: {}", transport.getType(),
                 transport.getOrigin(), transport.getDestination(), ex.getMessage());
             return ExecutionResult.FAILED;
+        }
+    }
+
+    private static boolean invokeCanoeStep(Method handle, Transport transport)
+    {
+        try
+        {
+            return Boolean.TRUE.equals(handle.invoke(null, transport));
+        }
+        catch (ReflectiveOperationException ex)
+        {
+            throw new IllegalStateException(ex);
         }
     }
 
@@ -5481,6 +5652,19 @@ final class NetworkTransportSupport
             ? Microbot.getClientThread().runOnClientThreadOptional(() -> LumbridgeSwampCaveAccess.warning(client)).orElse(null) : null;
         if (swampCave && existingCaveWarning == null) return false;
         boolean caveWarningOpen = existingCaveWarning != null && existingCaveWarning.group >= 0;
+
+        boolean shantayPass = ShantayPassAccess.isPass(transport);
+        if (shantayPass && ShantayPassAccess.isSouthboundPass(transport) && !ShantayPassAccess.hasFilledWaterskin())
+        {
+            shantayWaterskinFailure = ShantayPassAccess.MISSING_WATERSKIN_MESSAGE;
+            Microbot.status = shantayWaterskinFailure;
+            return false;
+        }
+        ShantayPassAccess.Warning existingShantayWarning = shantayPass
+            ? Microbot.getClientThread().runOnClientThreadOptional(() -> ShantayPassAccess.warning(client)).orElse(null) : null;
+        boolean shantayWarningOpen = existingShantayWarning != null && existingShantayWarning.group >= 0;
+        if (shantayPass && !shantayWarningOpen && !ShantayPassAccess.ensurePassBeforeCrossing(transport)) return false;
+
         if (transport.getObjectId() <= 0 || transport.getAction() == null) return false;
         if (EdgevilleDungeonAccess.isTrapdoor(transport)) {
             TileObject trapdoor = findCatalogObject(transport);
@@ -5522,13 +5706,13 @@ final class NetworkTransportSupport
             return speaker != null && !speaker.isHidden() && transport.getName() != null
                 && transport.getName().equalsIgnoreCase(net.runelite.client.util.Text.removeTags(speaker.getText()));
         }).orElse(false);
-        if (dialogueOpen && !matchingDialogue && !caveWarningOpen)
+        if (dialogueOpen && !matchingDialogue && !caveWarningOpen && !shantayWarningOpen)
         {
             if (Microbot.pauseAllScripts.get() || net.runelite.client.plugins.microbot.util.input.InputArbiter.isHuman()) return false;
             Rs2Keyboard.keyPress(java.awt.event.KeyEvent.VK_ESCAPE);
             if (!waitUntil(() -> !Rs2Dialogue.hasSelectAnOption() && !Rs2Dialogue.hasContinue(), 1000L)) return false;
         }
-        if (!matchingDialogue && !caveWarningOpen)
+        if (!matchingDialogue && !caveWarningOpen && !shantayWarningOpen)
         {
             if (transport.getType() == TransportType.NPC || transport.getType() == TransportType.SHIP
                 || transport.getType() == TransportType.BOAT)
@@ -5540,8 +5724,7 @@ final class NetworkTransportSupport
                 }
                 else
                 {
-                    Rs2NpcModel npc = Rs2Npc.getNpc(transport.getObjectId());
-                    if (npc == null && transport.getName() != null) npc = Rs2Npc.getNpc(transport.getName());
+                    Rs2NpcModel npc = findTransportNpc(transport);
                     if (npc == null) return false;
                     String action = Rs2Npc.getAvailableAction(npc, Collections.singletonList(transport.getAction()));
                     if (action.isEmpty()) action = Rs2Npc.getAvailableAction(npc, List.of("Travel", "Talk-to", "Quick-Travel"));
@@ -5561,13 +5744,15 @@ final class NetworkTransportSupport
         boolean sophanemEntry = transport.getObjectId() == 20278;
         boolean darknessWarningAccepted = false;
         boolean swampWarningAccepted = false;
+        boolean shantayWarningAccepted = false;
         long lastDialogueClickAt = 0;
         TransportMenuAttempts dialogueAttempts = new TransportMenuAttempts();
         boolean retryableObject = transport.getType() == TransportType.TRANSPORT
             && (transport.getOrigin().getPlane() != transport.getDestination().getPlane()
                 || transport.getOrigin().distanceTo2D(transport.getDestination()) > 8
                 || MotherlodeTransports.isUpperLadderDescent(transport)
-                || MagicAxesHutTransports.isEntry(transport));
+                || MagicAxesHutTransports.isEntry(transport)
+                || shantayPass);
         int objectAttempts = 1;
         long lastObjectAttemptAt = System.currentTimeMillis();
         long deadline = System.currentTimeMillis() + 20_000L;
@@ -5591,6 +5776,26 @@ final class NetworkTransportSupport
                     continue;
                 }
             }
+            if (shantayPass)
+            {
+                if (!LumbridgeSwampCaveAccess.inputAllowed()) return false;
+                if (ShantayPassAccess.isSouthboundPass(transport) && !ShantayPassAccess.hasFilledWaterskin())
+                {
+                    shantayWaterskinFailure = ShantayPassAccess.MISSING_WATERSKIN_MESSAGE;
+                    Microbot.status = shantayWaterskinFailure;
+                    return false;
+                }
+                ShantayPassAccess.Warning warning = Microbot.getClientThread().runOnClientThreadOptional(() ->
+                    ShantayPassAccess.warning(client)).orElse(null);
+                if (warning != null && warning.group >= 0)
+                {
+                    if (warning.selection != null && dialogueAttempts.allow("shantay-warning:" + warning.group,
+                        System.currentTimeMillis()) && ShantayPassAccess.acceptWarning(client, transport, warning))
+                        shantayWarningAccepted = true;
+                    waitUntil(() -> sharedTransportLanded(playerLocation(), transport), 100L);
+                    continue;
+                }
+            }
             if (Rs2Dialogue.hasSelectAnOption() || Rs2Dialogue.hasContinue())
             {
                 String menuState = Microbot.getClientThread().runOnClientThreadOptional(() ->
@@ -5609,7 +5814,7 @@ final class NetworkTransportSupport
             // Arrival coordinates can update before the previous transport's input lock ends.
             // This also affects consecutive caves on the same plane, not just ladders.
             // Retry at most four times, only idle and still beside the source object.
-            if (retryableObject && !swampWarningAccepted && objectAttempts < 4
+            if (retryableObject && !swampWarningAccepted && !shantayWarningAccepted && objectAttempts < 4
                 && System.currentTimeMillis() - lastObjectAttemptAt >= 2500L
                 && !Rs2Dialogue.hasContinue() && !Rs2Dialogue.hasSelectAnOption()
                 && Microbot.getClientThread().runOnClientThreadOptional(() -> {
@@ -5667,6 +5872,9 @@ final class NetworkTransportSupport
                         || Rs2Dialogue.clickOption("Arrr! Yar! Let's be on our way, yar!", true))) continue;
                 if (transport.getObjectId() == 6650 && isLunarIsle(transport.getDestination())
                     && Rs2Dialogue.clickOption("Can we sail to Lunar Isle now?", true)) continue;
+                // Before Kourend is unlocked Veos has only Talk-to; his first trip is option 2.
+                if ("Veos".equalsIgnoreCase(transport.getName()) && near(transport.getDestination(), PORT_PISCARILIUS_LANDING, 5)
+                    && Rs2Dialogue.clickOption("That's great, can you take me there please?", true)) continue;
                 String destination = transport.getDisplayInfo();
                 if (destination != null && !destination.isBlank()
                     && Rs2Dialogue.clickOption(destination, true)) continue;
@@ -5846,6 +6054,7 @@ final class NetworkTransportSupport
     private enum ExecutionResult
     {
         BANK_OPEN,
+        INTERRUPTED,
         SUCCESS,
         FAILED,
         CHARTER_MENU_UNAVAILABLE,
