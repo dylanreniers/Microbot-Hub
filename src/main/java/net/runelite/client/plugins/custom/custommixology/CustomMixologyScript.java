@@ -19,10 +19,12 @@ import net.runelite.client.plugins.microbot.util.antiban.Rs2AntibanSettings;
 import net.runelite.client.plugins.microbot.util.bank.Rs2Bank;
 import net.runelite.client.plugins.microbot.util.inventory.Rs2Inventory;
 import net.runelite.client.plugins.microbot.util.math.Rs2Random;
+import net.runelite.client.plugins.microbot.util.misc.Rs2UiHelper;
 import net.runelite.client.plugins.microbot.util.player.Rs2Player;
 import net.runelite.client.plugins.microbot.util.walker.Rs2Walker;
 import net.runelite.client.plugins.microbot.util.widget.Rs2Widget;
 
+import java.awt.Rectangle;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.*;
@@ -38,6 +40,7 @@ public class CustomMixologyScript extends Script {
     private static final int HOPPER_CAPACITY = 3000;
     private static final int RETORT_PROGRESS_VARBIT = 11327;
     private static final int ALEMBIC_PROGRESS_VARBIT = 11328;
+    private static final int AGITATOR_PROGRESS_VARBIT = 11329;
     private static final int AGITATOR_VARBIT = 11340;
     private static final int RETORT_VARBIT = 11341;
     private static final int ALEMBIC_VARBIT = 11342;
@@ -50,8 +53,6 @@ public class CustomMixologyScript extends Script {
     public final Set<PotionType> seenPotionTypes = ConcurrentHashMap.newKeySet();
     public volatile int agitatorQuickActionTicks = 0;
     public volatile int agitatorClicks = 0;
-    public volatile int alembicQuickActionTicks = 0;
-    public volatile int alembicVfxProgress = -1;
     public volatile boolean retortActive = false;
     public volatile AlchemyObject digweed;
 
@@ -345,25 +346,27 @@ public class CustomMixologyScript extends Script {
     /**
      * Selected orders that still need processing, in route order. Finished potions in the inventory cover
      * orders of their type: a hand-in only checks the potion type, so stock and restarts count too.
+     * Fulfilled orders claim that credit first, but a fulfilled order without a finished potion behind it is
+     * pending again: a station can hand the potion back unfinished, which otherwise leaves the script idle.
      */
     private List<CustomPotionOrder> pendingOrders() {
         List<CustomPotionOrder> selected = selectedOrders();
         Map<PotionType, Integer> credit = new EnumMap<>(PotionType.class);
         for (CustomPotionOrder order : selected) {
             credit.putIfAbsent(order.potionType(), Rs2Inventory.count(order.potionType().getFulfilledItemId()));
-            if (order.fulfilled()) credit.merge(order.potionType(), -1, Integer::sum);
         }
-        List<CustomPotionOrder> pending = new ArrayList<>();
-        for (CustomPotionOrder order : selected) {
-            if (order.fulfilled()) continue;
-            int available = credit.getOrDefault(order.potionType(), 0);
-            if (available > 0) {
-                credit.put(order.potionType(), available - 1);
-                continue;
+        Set<CustomPotionOrder> covered = new HashSet<>();
+        for (boolean fulfilledPass : new boolean[]{true, false}) {
+            for (CustomPotionOrder order : selected) {
+                if (order.fulfilled() != fulfilledPass) continue;
+                int available = credit.get(order.potionType());
+                if (available > 0) {
+                    credit.put(order.potionType(), available - 1);
+                    covered.add(order);
+                }
             }
-            pending.add(order);
         }
-        return pending;
+        return selected.stream().filter(o -> !covered.contains(o)).collect(Collectors.toList());
     }
 
     private boolean readyForConveyor(CustomMixologyConfig config) {
@@ -561,6 +564,11 @@ public class CustomMixologyScript extends Script {
         // Finish a loaded station before loading another, otherwise it alternates between two half-done potions.
         AlchemyObject loaded = loadedStation();
         if (loaded != null) {
+            // Only re-click a station whose progress has stalled: a click while it is still working counts as a
+            // mistimed quick action and costs progress.
+            int progress = Microbot.getVarbitValue(progressVarbit(loaded));
+            sleep(1200);
+            if (Rs2Player.isAnimating() || Microbot.getVarbitValue(progressVarbit(loaded)) != progress) return;
             clickStation(loaded);
             sleepUntil(Rs2Player::isAnimating);
             return;
@@ -601,13 +609,8 @@ public class CustomMixologyScript extends Script {
             return;
         }
 
-        if (alembicQuickActionTicks > 0 && config.useQuickActionOnAlembic()) {
-            int progress = Microbot.getVarbitValue(ALEMBIC_PROGRESS_VARBIT);
-            clickStation(AlchemyObject.ALEMBIC);
-            alembicQuickActionTicks = 0;
-            // Timing probe: the bonus window isn't a fixed progress value, so record where the vfx and click fall.
-            Microbot.log("[Alembic] vfx at progress " + alembicVfxProgress + ", clicked at " + progress);
-            return;
+        if (config.useQuickActionOnAlembic() && Microbot.getVarbitValue(ALEMBIC_VARBIT) != 0) {
+            hoverStation(AlchemyObject.ALEMBIC);
         }
 
         if (retortActive && config.useQuickActionOnRetort() && tick != lastRetortClickTick) {
@@ -635,6 +638,14 @@ public class CustomMixologyScript extends Script {
     }
 
     // The station varbits hold the loaded potion type (+1) until the potion is finished.
+    private static int progressVarbit(AlchemyObject station) {
+        switch (station) {
+            case AGITATOR: return AGITATOR_PROGRESS_VARBIT;
+            case ALEMBIC: return ALEMBIC_PROGRESS_VARBIT;
+            default: return RETORT_PROGRESS_VARBIT;
+        }
+    }
+
     private static AlchemyObject loadedStation() {
         if (Microbot.getVarbitValue(AGITATOR_VARBIT) != 0) return AlchemyObject.AGITATOR;
         if (Microbot.getVarbitValue(RETORT_VARBIT) != 0) return AlchemyObject.RETORT;
@@ -648,6 +659,29 @@ public class CustomMixologyScript extends Script {
         } else {
             Rs2Inventory.useItemOnObject(potionType.itemId(), station.objectId());
         }
+    }
+
+    /**
+     * Clicks the alembic off the script loop: the click must reach the server before the next tick (~100 ms margin),
+     * and waiting for the next loop pass made it miss. Called from the client thread, so it must not block.
+     */
+    public void clickAlembicNow(int progress) {
+        long openedAt = System.currentTimeMillis();
+        scheduledExecutorService.execute(() -> {
+            clickStation(AlchemyObject.ALEMBIC);
+            Microbot.log("[Alembic] click at progress " + progress + ", sent "
+                    + (System.currentTimeMillis() - openedAt) + "ms into the tick");
+        });
+    }
+
+    // Parks the cursor on the station so a quick-action click doesn't spend its window on mouse travel.
+    private static void hoverStation(AlchemyObject station) {
+        Rs2TileObjectModel model = Microbot.getRs2TileObjectCache().query().withId(station.objectId()).nearest();
+        if (model == null) return;
+        Rectangle clickbox = Rs2UiHelper.getObjectClickbox(model.getTileObject());
+        java.awt.Point mouse = Microbot.getMouse().getMousePosition();
+        if (mouse != null && clickbox.contains(mouse)) return;
+        model.hover();
     }
 
     private static void clickStation(AlchemyObject station) {

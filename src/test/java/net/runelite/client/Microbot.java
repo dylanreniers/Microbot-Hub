@@ -4,6 +4,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.stream.Collectors;
 
+import net.runelite.client.plugins.custom.arrowmaker.ArrowPlugin;
 import net.runelite.client.plugins.microbot.GiantSeaweedFarmer.GiantSeaweedFarmerPlugin;
 import net.runelite.client.plugins.microbot.agentserver.AgentServerPlugin;
 import net.runelite.client.plugins.microbot.aiofighter.AIOFighterPlugin;
@@ -16,6 +17,7 @@ import net.runelite.client.plugins.microbot.cgprep.CgPrepPlugin;
 import net.runelite.client.plugins.microbot.farmtreerun.FarmTreeRunPlugin;
 import net.runelite.client.plugins.microbot.housetab.HouseTabPlugin;
 import net.runelite.client.plugins.microbot.mixology.MixologyPlugin;
+import net.runelite.client.plugins.microbot.nmz.NmzPlugin;
 import net.runelite.client.plugins.microbot.sailing.MSailingPlugin;
 
 import net.runelite.client.plugins.agility.AgilityPlugin;
@@ -28,7 +30,9 @@ import net.runelite.client.plugins.microbot.sulphurnaguafigther.SulphurNaguaPlug
 import net.runelite.client.plugins.microbot.tempoross.TemporossPlugin;
 import net.runelite.client.plugins.microbot.toweroflife_creaturecreation.TowerOfLifeCCPlugin;
 import net.runelite.client.plugins.microbot.varrockanvil.VarrockAnvilPlugin;
+import net.runelite.client.plugins.microbot.vorkath.VorkathPlugin;
 import net.runelite.client.plugins.microbot.woodcutting.AutoWoodcuttingPlugin;
+import net.runelite.client.plugins.nightmarezone.NightmareZonePlugin;
 
 public class Microbot
 {
@@ -57,7 +61,10 @@ public class Microbot
 			AutoBankStanderPlugin.class,
 			TowerOfLifeCCPlugin.class,
 			FornBirdhouseRunsPlugin.class,
-			MixologyPlugin.class
+			MixologyPlugin.class,
+			ArrowPlugin.class,
+			VorkathPlugin.class,
+			NmzPlugin.class
 //			CgPrepPlugin.class
 	};
 

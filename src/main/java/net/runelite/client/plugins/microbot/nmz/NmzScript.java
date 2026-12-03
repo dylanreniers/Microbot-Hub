@@ -46,6 +46,10 @@ public class NmzScript extends Script {
     private NmzPlugin plugin;
 
     public static boolean useOverload = false;
+    // Overload deals 5x10 damage over ~5s after drinking; self-harm on top of that kills
+    static final long OVERLOAD_DAMAGE_WINDOW_MS = 10_000;
+    private long overloadStartedAt = 0;
+    private boolean overloadWasActive;
 
     public static int maxHealth = Rs2Random.between(2, 8);
     public static int minAbsorption = Rs2Random.between(100, 300);
@@ -132,7 +136,7 @@ public class NmzScript extends Script {
                 Rs2Combat.setAutoRetaliate(true);
                 boolean isOutsideNmz = isOutside();
                 if (!handleRoundTransition(isOutsideNmz)) return;
-                useOverload = shouldUseOverload(Microbot.getClient().getBoostedSkillLevel(Skill.RANGED), Microbot.getClient().getRealSkillLevel(Skill.RANGED), config.overloadPotionAmount(), Rs2Inventory.hasItem("overload"));
+                refreshUseOverload();
                 if (isOutsideNmz) {
                     Rs2Walker.setTarget(null);
                     handleOutsideNmz();
@@ -167,7 +171,7 @@ public class NmzScript extends Script {
         if (!outside) wasInside = true;
         else if (wasInside) {
             wasInside = false;
-            hasSurge = useOverload = false;
+            hasSurge = useOverload = overloadWasActive = false;
             lastCombatTime = 0;
             lobbyFailures = 0;
             if (!config.repeatRounds()) {
@@ -346,9 +350,25 @@ public class NmzScript extends Script {
         return false;
     }
 
+    // Re-read right before acting: useOrbs() can sleep long enough for the overload to expire,
+    // and self-harming on the stale value drops HP back to 50, below the overload's 51 HP requirement
+    private void refreshUseOverload() {
+        int boostedRanged = Microbot.getClient().getBoostedSkillLevel(Skill.RANGED);
+        int realRanged = Microbot.getClient().getRealSkillLevel(Skill.RANGED);
+        // Also catches an overload drunk by hand, which useOverloadPotion() never saw
+        boolean overloadActive = boostedRanged > realRanged;
+        if (overloadActive && !overloadWasActive) {
+            overloadStartedAt = System.currentTimeMillis();
+        }
+        overloadWasActive = overloadActive;
+        useOverload = shouldUseOverload(boostedRanged, realRanged, config.overloadPotionAmount(), Rs2Inventory.hasItem("overload"));
+    }
+
     public void manageSelfHarm() {
+        refreshUseOverload();
         int currentHP = Microbot.getClient().getBoostedSkillLevel(Skill.HITPOINTS);
-        if (shouldSelfHarm(currentHP, maxHealth, useOverload)) {
+        if (shouldSelfHarm(currentHP, maxHealth, useOverload)
+                && !isOverloadDamagePending(System.currentTimeMillis(), overloadStartedAt)) {
             maxHealth = 1;
 
             if (Rs2Inventory.hasItem(ItemID.DS2_ORB)) {
@@ -377,6 +397,10 @@ public class NmzScript extends Script {
         return currentHP >= maxHealth && !useOverload;
     }
 
+    static boolean isOverloadDamagePending(long now, long overloadStartedAt) {
+        return now - overloadStartedAt < OVERLOAD_DAMAGE_WINDOW_MS;
+    }
+
     public void randomlyToggleRapidHeal() {
         if (Rs2Random.between(1, 50) == 2) {
             Rs2Prayer.toggle(Rs2PrayerEnum.RAPID_HEAL, true);
@@ -386,8 +410,13 @@ public class NmzScript extends Script {
     }
 
     public void useOverloadPotion() {
+        refreshUseOverload();
         if (useOverload && Rs2Inventory.hasItem("overload") && Microbot.getClient().getBoostedSkillLevel(Skill.HITPOINTS) > 50) {
-            Rs2Inventory.interact(x -> x.getName().toLowerCase().contains("overload"), "drink");
+            if (Rs2Inventory.interact(x -> x.getName().toLowerCase().contains("overload"), "drink")) {
+                // Start the window at the click, not when the boost shows up, so a laggy drink stays covered
+                overloadStartedAt = System.currentTimeMillis();
+                overloadWasActive = true;
+            }
             sleep(10000);
         }
     }

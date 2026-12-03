@@ -89,6 +89,9 @@ public class VorkathScript extends Script {
     private WorldPoint lastAcidPlayerLoc;
     private int lastAcidTick = -1;
     private boolean teleportAwayMissingLogged = false;
+    private static final String LOG_PREFIX = "[Vorkath] ";
+    private static final long FIGHT_STATUS_LOG_INTERVAL_MS = 3000;
+    private long lastFightStatusLog = 0;
     public int vorkathSessionKills = 0;
     public int tempVorkathKills = 0;
     public int kcPerTrip = 0;
@@ -151,6 +154,7 @@ public class VorkathScript extends Script {
         Microbot.getSpecialAttackConfigs().setSpecialAttack(true);
 
         mainScheduledFuture = scheduledExecutorService.scheduleWithFixedDelay(() -> {
+            State stateBefore = state;
             try {
                 if (!Microbot.isLoggedIn()) return;
                 if (!super.run()) return;
@@ -158,6 +162,9 @@ public class VorkathScript extends Script {
                         && Microbot.getClient().getBoostedSkillLevel(Skill.HITPOINTS) <= 0) {
                     acidPools.clear();
                     State afterDeath = stateAfterDeath(state);
+                    if (afterDeath != state) {
+                        log(LOG_PREFIX + "died in state " + state + " | " + playerStatus(), Level.WARN);
+                    }
                     if (afterDeath != state) {
                         log("You died at Vorkath. After respawning the script goes back to Torfinn in Rellekka to collect your items.", Level.WARN);
                         state = afterDeath;
@@ -177,6 +184,7 @@ public class VorkathScript extends Script {
                         return;
                     }
                     calculateState();
+                    log(LOG_PREFIX + "init: calculated state " + state + " | " + playerStatus());
                     primaryBolts = Rs2Equipment.get(EquipmentInventorySlot.AMMO) != null ? Rs2Equipment.get(EquipmentInventorySlot.AMMO).getName() : "";
                 }
 
@@ -280,6 +288,7 @@ public class VorkathScript extends Script {
 
                         if (result) {
                             Rs2NpcModel sleepingVorkath = Microbot.getRs2NpcCache().query().withId(NpcID.VORKATH_SLEEPING).first();
+                            log(LOG_PREFIX + "prepare: potions active, sleeping vorkath found=" + (sleepingVorkath != null) + " | " + playerStatus());
                             if (sleepingVorkath != null) {
                                 sleepingVorkath.click("Poke");
                                 Rs2Player.waitForWalking();
@@ -292,7 +301,11 @@ public class VorkathScript extends Script {
                             walkToCenter();
                             Rs2Player.waitForWalking();
                             handlePrayer();
-                            sleepUntil(() -> Microbot.getRs2NpcCache().query().withId(NpcID.VORKATH).first() != null);
+                            boolean awake = sleepUntil(() -> Microbot.getRs2NpcCache().query().withId(NpcID.VORKATH).first() != null);
+                            log(LOG_PREFIX + "prepare: waited for awake vorkath, result=" + awake
+                                    + " awakeNpcPresent=" + (Microbot.getRs2NpcCache().query().withId(NpcID.VORKATH).first() != null)
+                                    + " sleepingNpcPresent=" + (Microbot.getRs2NpcCache().query().withId(NpcID.VORKATH_SLEEPING).first() != null)
+                                    + " | " + playerStatus());
                             if (doesProjectileExistById(redProjectileId)) {
                                 handleRedBall();
                                 sleep(300);
@@ -303,6 +316,9 @@ public class VorkathScript extends Script {
                     case FIGHT_VORKATH:
                         vorkath = Microbot.getRs2NpcCache().query().withId(NpcID.VORKATH).first();
                         if (vorkath == null || vorkath.isDead()) {
+                            log(LOG_PREFIX + "fight: treating vorkath as killed (npc " + (vorkath == null ? "not found" : "isDead") + ")"
+                                    + " sleepingNpcPresent=" + (Microbot.getRs2NpcCache().query().withId(NpcID.VORKATH_SLEEPING).first() != null)
+                                    + " | " + playerStatus(), Level.WARN);
                             vorkathSessionKills++;
                             tempVorkathKills--;
                             kcPerTrip++;
@@ -316,8 +332,12 @@ public class VorkathScript extends Script {
                         if (config.KillsPerTrip() > 0 && kcPerTrip >= config.KillsPerTrip() && leaveVorkath()) {
                             return;
                         }
+                        logFightStatus();
                         if (Rs2Inventory.getInventoryFood().isEmpty()) {
                             double treshHold = (double) (Microbot.getClient().getBoostedSkillLevel(Skill.HITPOINTS) * 100) / Microbot.getClient().getRealSkillLevel(Skill.HITPOINTS);
+                            if (treshHold < 50) {
+                                log(LOG_PREFIX + "fight: out of food below 50% hp, trying to leave | " + playerStatus(), Level.WARN);
+                            }
                             if (treshHold < 50 && leaveVorkath()) {
                                 return;
                             }
@@ -332,13 +352,15 @@ public class VorkathScript extends Script {
                         }
                         drinkPotions();
                         handlePrayer();
-                        Rs2Player.eatAt(75);
+                        eatAt(75, "fight");
                         if (doesProjectileExistById(whiteProjectileId)) {
+                            log(LOG_PREFIX + "fight: white projectile seen, zombie spawn phase");
                             state = State.ZOMBIE_SPAWN;
                             walkToCenter();
                             Rs2Tab.switchToMagicTab();
                         }
                         if ((doesProjectileExistById(acidProjectileId) || doesProjectileExistById(acidRedProjectileId))) {
+                            log(LOG_PREFIX + "fight: acid projectile seen, acid phase");
                             resetAcidWalk();
                             state = State.ACID;
                         }
@@ -353,10 +375,11 @@ public class VorkathScript extends Script {
                             state = State.FIGHT_VORKATH;
                         }
                         togglePrayer(false);
-                        Rs2Player.eatAt(80);
+                        eatAt(80, "zombie");
                         drinkPrayer();
                         Rs2NpcModel zombieSpawn = Microbot.getRs2NpcCache().query().withName(ZOMBIFIED_SPAWN).firstOnClientThread();
                         if (zombieSpawn != null) {
+                            log(LOG_PREFIX + "zombie: spawn found, casting Crumble Undead | " + playerStatus());
                             Rs2NpcModel currentSpawn;
                             boolean castFailureLogged = false;
                             while ((currentSpawn = Microbot.getRs2NpcCache().query().withName(ZOMBIFIED_SPAWN).firstOnClientThread()) != null
@@ -368,8 +391,9 @@ public class VorkathScript extends Script {
                                 }
                                 sleep(600);
                             }
+                            log(LOG_PREFIX + "zombie: spawn gone | " + playerStatus());
                             handleRedBall();
-                            Rs2Player.eatAt(75);
+                            eatAt(75, "zombie");
                             togglePrayer(true);
                             Rs2Tab.switchTo(InterfaceTab.INVENTORY);
                             state = State.FIGHT_VORKATH;
@@ -386,6 +410,9 @@ public class VorkathScript extends Script {
                         handleAcidWalk();
                         break;
                     case LOOT_ITEMS:
+                        if (stateBefore != State.LOOT_ITEMS) {
+                            log(LOG_PREFIX + "loot: looting (kc this trip " + kcPerTrip + ")");
+                        }
                         if (Rs2Inventory.isFull()) {
                             boolean hasFood = !Rs2Inventory.getInventoryFood().isEmpty();
                             if (hasFood) {
@@ -504,7 +531,11 @@ public class VorkathScript extends Script {
                 init = false;
 
             } catch (Exception ex) {
-                System.out.println(ex.getMessage());
+                log(LOG_PREFIX + "exception in state " + state + ": " + ex, Level.ERROR, ex);
+            } finally {
+                if (state != stateBefore) {
+                    log(LOG_PREFIX + "state " + stateBefore + " -> " + state + " | " + playerStatus());
+                }
             }
         }, 0, 80, TimeUnit.MILLISECONDS);
         return true;
@@ -548,6 +579,7 @@ public class VorkathScript extends Script {
     }
 
     private boolean leaveVorkath() {
+        log(LOG_PREFIX + "leaving vorkath via " + config.teleportMode() + " from state " + state + " | " + playerStatus());
         kcPerTrip = 0;
         if (!hasTeleportAway() && isVorkathAwake()) {
             if (!teleportAwayMissingLogged) {
@@ -593,6 +625,33 @@ public class VorkathScript extends Script {
         }
         state = State.TELEPORT_AWAY;
         return true;
+    }
+
+    private boolean eatAt(int percentage, String phase) {
+        boolean ate = Rs2Player.eatAt(percentage);
+        if (ate) {
+            log(LOG_PREFIX + phase + ": ate at <=" + percentage + "% | " + playerStatus());
+        } else if (Rs2Player.getHealthPercentage() <= percentage) {
+            log(LOG_PREFIX + phase + ": below " + percentage + "% but did not eat (food left " + Rs2Inventory.getInventoryFood().size() + ") | " + playerStatus(), Level.WARN);
+        }
+        return ate;
+    }
+
+    private void logFightStatus() {
+        long now = System.currentTimeMillis();
+        if (now - lastFightStatusLog < FIGHT_STATUS_LOG_INTERVAL_MS) return;
+        lastFightStatusLog = now;
+        log(LOG_PREFIX + "fight: vorkathHpRatio=" + (vorkath == null ? "?" : vorkath.getHealthRatio())
+                + " inCombat=" + Rs2Combat.inCombat()
+                + " food=" + Rs2Inventory.getInventoryFood().size()
+                + " protRange=" + Rs2Prayer.isPrayerActive(Rs2PrayerEnum.PROTECT_RANGE)
+                + " | " + playerStatus());
+    }
+
+    private String playerStatus() {
+        return "hp=" + Microbot.getClient().getBoostedSkillLevel(Skill.HITPOINTS) + "/" + Microbot.getClient().getRealSkillLevel(Skill.HITPOINTS)
+                + " prayer=" + Microbot.getClient().getBoostedSkillLevel(Skill.PRAYER)
+                + " instanced=" + Microbot.getClient().isInInstancedRegion();
     }
 
     private boolean isVorkathAwake() {
@@ -692,6 +751,7 @@ public class VorkathScript extends Script {
         if (!doesProjectileExistById(redProjectileId)) {
             return false;
         }
+        log(LOG_PREFIX + "red ball: firebomb seen in state " + state + ", side-stepping | " + playerStatus());
         redBallWalk();
         Rs2NpcModel vorkathNpc = Microbot.getRs2NpcCache().query().withName("Vorkath").firstOnClientThread();
         if (vorkathNpc != null) {
@@ -777,7 +837,8 @@ public class VorkathScript extends Script {
         final WorldPoint _sideStepLocation = sideStepTile(currentPlayerLocation, Rs2Random.between(0, 2) == 1, Rs2Tile::isWalkable);
         Rs2Walker.walkFastLocal(LocalPoint.fromWorld(Microbot.getClient(), _sideStepLocation));
         Rs2Player.waitForWalking();
-        sleepUntil(() -> _sideStepLocation.equals(Microbot.getClientThread().invoke(() -> Microbot.getClient().getLocalPlayer().getWorldLocation())));
+        boolean reached = sleepUntil(() -> _sideStepLocation.equals(Microbot.getClientThread().invoke(() -> Microbot.getClient().getLocalPlayer().getWorldLocation())));
+        log(LOG_PREFIX + "red ball: side-step from " + currentPlayerLocation + " to " + _sideStepLocation + " reached=" + reached);
     }
 
     static WorldPoint sideStepTile(WorldPoint from, boolean west, Predicate<WorldPoint> walkable) {
@@ -935,6 +996,7 @@ public class VorkathScript extends Script {
         WorldPoint vorkathLoc = (WorldPoint) clientState[4];
 
         if (!hasAcidProj && !hasRedAcidProj && acidTiles.isEmpty()) {
+            log(LOG_PREFIX + "acid: phase over | " + playerStatus());
             vorkath.click("Attack");
             state = State.FIGHT_VORKATH;
             acidPools.clear();
@@ -950,7 +1012,7 @@ public class VorkathScript extends Script {
         }
         lastAcidTick = tick;
 
-        Rs2Player.eatAt(60);
+        eatAt(60, "acid");
 
         boolean moved = !playerLocation.equals(lastAcidPlayerLoc);
         lastAcidPlayerLoc = playerLocation;

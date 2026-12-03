@@ -62,6 +62,16 @@ class NmzScriptTest {
     }
 
     @Test
+    void overloadDamageIsPendingRightAfterDrinking() {
+        assertTrue(NmzScript.isOverloadDamagePending(1_000 + NmzScript.OVERLOAD_DAMAGE_WINDOW_MS - 1, 1_000));
+    }
+
+    @Test
+    void overloadDamageIsDoneAfterTheWindow() {
+        assertFalse(NmzScript.isOverloadDamagePending(1_000 + NmzScript.OVERLOAD_DAMAGE_WINDOW_MS, 1_000));
+    }
+
+    @Test
     void doesNotSelfHarmBelowHealthThreshold() {
         assertFalse(NmzScript.shouldSelfHarm(1, 2, false));
     }

@@ -5,6 +5,7 @@ import net.runelite.client.config.ConfigGroup;
 import net.runelite.client.config.ConfigItem;
 import net.runelite.client.config.ConfigSection;
 import net.runelite.client.plugins.custom.arrowmaker.enums.Arrows;
+import net.runelite.client.plugins.custom.arrowmaker.enums.AscensionTipping;
 import net.runelite.client.plugins.custom.arrowmaker.enums.Bolts;
 import net.runelite.client.plugins.custom.arrowmaker.enums.Darts;
 import net.runelite.client.plugins.custom.arrowmaker.enums.DragonTipping;
@@ -129,5 +130,27 @@ public interface ArrowConfig extends Config {
     )
     default DragonTipping DragonTIP() {
         return DragonTipping.OPAL_TIPPED_BRONZE;
+    }
+
+    @ConfigItem(
+            keyName = "ActivateAscensionTipping",
+            name = "Activate Ascension Tipping",
+            description = "Activate tipping ascension bolts",
+            position = 10,
+            section = generalSection
+    )
+    default boolean ASCENSIONTIPPINGBool() {
+        return false;
+    }
+
+    @ConfigItem(
+            keyName = "AscensionTipsToAdd",
+            name = "Ascension Tips to Add",
+            description = "Choose the Tips to Add to ascension bolts",
+            position = 11,
+            section = generalSection
+    )
+    default AscensionTipping AscensionTIP() {
+        return AscensionTipping.DIAMOND_TIPPED_ASCENSION;
     }
 }

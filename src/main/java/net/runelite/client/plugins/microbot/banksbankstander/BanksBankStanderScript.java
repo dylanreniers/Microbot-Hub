@@ -49,10 +49,12 @@ public class BanksBankStanderScript extends Script {
     public static boolean isWaitingForPrompt = false;
     private long timeValue;
     private int randomNum;
+    List<Rs2ItemModel> inventorySlots;
 
     public boolean run(BanksBankStanderConfig config) {
         this.config = config; // Initialize the config object before accessing its parameters
         itemsProcessed = 0;
+        inventorySlots = null;
 
         sleepMin = config.sleepMin();
         sleepMax = config.sleepMax();
@@ -68,6 +70,8 @@ public class BanksBankStanderScript extends Script {
         secondItemId = resolveItemId("Second Item", config.secondItemIdentifier());
         thirdItemId = resolveItemId("Third Item", config.thirdItemIdentifier());
         fourthItemId = resolveItemId("Fourth Item", config.fourthItemIdentifier());
+
+        inventorySlots = calculateInteractOrder(new ArrayList<>(Rs2Inventory.items().collect(Collectors.toList())), config.interactOrder());
 
         mainScheduledFuture = scheduledExecutorService.scheduleWithFixedDelay(() -> {
             if (!Microbot.isLoggedIn()) return;
@@ -293,7 +297,7 @@ public class BanksBankStanderScript extends Script {
             if (itemId != null) {
                 Rs2Inventory.interact(itemId, config.menu());
             } else {
-                Rs2Inventory.interact(identifier, config.menu());
+                Rs2Inventory.interact(itemName, config.menu());
             }
         }
     }
@@ -450,9 +454,9 @@ public class BanksBankStanderScript extends Script {
             if (itemId != null && !Rs2Inventory.hasItemAmount(itemId, quantityMax, true)) {
                 Rs2Bank.depositAll(itemId);
             }
-        } else if (identifier != null && !identifier.isBlank()) {
-            if (!Rs2Inventory.hasItemAmount(identifier, quantityMax, false, true)) {
-                Rs2Bank.depositAll(identifier);
+        } else if (itemName != null && !itemName.isBlank()) {
+            if (!Rs2Inventory.hasItemAmount(itemName, quantityMax, false, true)) {
+                Rs2Bank.depositAll(itemName);
             }
         }
 

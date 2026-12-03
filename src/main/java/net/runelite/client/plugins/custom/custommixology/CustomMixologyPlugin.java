@@ -1,7 +1,6 @@
 package net.runelite.client.plugins.custom.custommixology;
 
 import com.google.inject.Provides;
-import lombok.extern.slf4j.Slf4j;
 import net.runelite.api.Client;
 import net.runelite.api.GameState;
 import net.runelite.api.TileObject;
@@ -39,10 +38,9 @@ import java.util.*;
         enabledByDefault = PluginConstants.DEFAULT_ENABLED,
         isExternal = PluginConstants.IS_EXTERNAL
 )
-@Slf4j
 @UnderDevelopment
 public class CustomMixologyPlugin extends Plugin {
-    public final static String version = "1.2.3";
+    public final static String version = "1.3.1";
 
     @Inject
     private Client client;
@@ -60,6 +58,10 @@ public class CustomMixologyPlugin extends Plugin {
     private boolean inLab = false;
     private PotionType alembicPotionType;
     private int alembicProgress;
+    // Pump ticks counted since the potion was loaded, and the pump to click on (-1 once clicked).
+    private static final int ALEMBIC_FIRST_WINDOW = 4;
+    private int alembicPumps;
+    private int alembicClickAtPump = -1;
     private PotionType agitatorPotionType;
     private PotionType retortPotionType;
 
@@ -133,6 +135,10 @@ public class CustomMixologyPlugin extends Plugin {
                 this.tryFulfillOrder(this.alembicPotionType, PotionModifier.CRYSTALISED);
                 this.alembicPotionType = null;
             } else {
+                if (this.alembicPotionType == null) {
+                    this.alembicPumps = 0;
+                    this.alembicClickAtPump = ALEMBIC_FIRST_WINDOW;
+                }
                 this.alembicPotionType = PotionType.fromIdx(value - 1);
             }
         } else if (varbitId == 11340) {
@@ -183,9 +189,17 @@ public class CustomMixologyPlugin extends Plugin {
                 mixologyScript.agitatorQuickActionTicks = 2;
             }
         } else if (varbitId == 11328) {
+            // Progress rises one per pump tick; the bonus window is the 5th pump after loading. One click per potion:
+            // a retry after a miss can land after the potion is done and load the next potion into the alembic.
+            int previous = this.alembicProgress;
             this.alembicProgress = value;
-            if (mixologyScript.alembicQuickActionTicks == 1) {
-                mixologyScript.alembicQuickActionTicks = 0;
+            if (value == 0 || this.alembicPotionType == null) {
+                this.alembicClickAtPump = -1;
+            } else if (value == previous + 1 && ++this.alembicPumps == this.alembicClickAtPump) {
+                this.alembicClickAtPump = -1;
+                if (config.useQuickActionOnAlembic()) {
+                    mixologyScript.clickAlembicNow(value);
+                }
             }
         }
     }
@@ -193,11 +207,6 @@ public class CustomMixologyPlugin extends Plugin {
     @Subscribe
     public void onGraphicsObjectCreated(GraphicsObjectCreated event) {
         int spotAnimId = event.getGraphicsObject().getId();
-        if (spotAnimId == 2955 && this.alembicPotionType != null) {
-            mixologyScript.alembicVfxProgress = this.alembicProgress;
-            mixologyScript.alembicQuickActionTicks = 1;
-        }
-
         if (spotAnimId == 2954 && this.agitatorPotionType != null) {
             mixologyScript.agitatorQuickActionTicks = 1;
             mixologyScript.agitatorClicks = 0;

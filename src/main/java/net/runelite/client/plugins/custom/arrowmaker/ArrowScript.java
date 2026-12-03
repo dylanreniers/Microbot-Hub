@@ -32,6 +32,9 @@ public class ArrowScript extends Script {
                 if (config.DRAGONTIPPINGBool()) {
                     checkAndUseItem(config.DragonTIP().getItem1(), config.DragonTIP().getItem2());
                 }
+                if (config.ASCENSIONTIPPINGBool()) {
+                    checkAndUseItem(config.AscensionTIP().getItem1(), config.AscensionTIP().getItem2());
+                }
             } catch (Exception ex) {
                 Microbot.logStackTrace(this.getClass().getSimpleName(), ex);
             }
@@ -40,6 +43,15 @@ public class ArrowScript extends Script {
     }
 
     private void checkAndUseItem(String item1, String item2) {
+        if (Rs2Inventory.count(item1) > 0 && Rs2Inventory.count(item2) > 0) {
+            Rs2Inventory.combine(item1, item2);
+            sleep(Rs2Random.between(800, 1200));
+            Rs2Keyboard.keyPress(KeyEvent.VK_SPACE);
+            sleep(12000, Rs2Random.between(13500, 20000));
+        }
+    }
+
+    private void checkAndUseItem(int item1, int item2) {
         if (Rs2Inventory.count(item1) > 0 && Rs2Inventory.count(item2) > 0) {
             Rs2Inventory.combine(item1, item2);
             sleep(Rs2Random.between(800, 1200));
