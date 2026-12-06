@@ -117,7 +117,7 @@ public interface CustomMixologyConfig extends Config {
     @ConfigItem(
             keyName = "useQuickActionRefiner",
             name = "Use Quick Action on Refiner",
-            description = "Clicks the refiner every tick, doubling the paste rate",
+            description = "Spam clicks the refiner (every 300-600ms) so a herb goes in every tick",
             position = 7,
             section = refiner
     )
@@ -132,7 +132,8 @@ public interface CustomMixologyConfig extends Config {
             name = "Order strategy",
             description = "All orders: make everything. Experience: skip single-paste potions. "
                     + "Total points: skip singles unless a MAL is offered. Single resin: favour the preferred resin. "
-                    + "Optimise point distribution: earn mostly lye, then mox, and as little aga as possible.",
+                    + "Optimise point distribution: earn mostly lye, then mox, and as little aga as possible. "
+                    + "Limit aga: make every order except potions with 2 or more aga.",
             position = 0,
             section = strategy
     )

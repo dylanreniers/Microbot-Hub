@@ -13,7 +13,9 @@ public enum OrderStrategy {
     // Only spend effort where the target resin is earned.
     SINGLE_RESIN("Single resin"),
     // Mastering_Mixology_Strategy lookup table: favours lye > mox > aga, keeps aga points low.
-    OPTIMISED_POINT_DISTRIBUTION("Optimise point distribution");
+    OPTIMISED_POINT_DISTRIBUTION("Optimise point distribution"),
+    // Make every order with at most 1 aga; for a stock already heavy on aga.
+    LIMIT_AGA("Limit aga");
 
     private final String name;
 

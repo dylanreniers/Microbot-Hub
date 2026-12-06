@@ -41,7 +41,7 @@ import javax.inject.Inject;
 @Slf4j
 public class AbyssalSirePlugin extends Plugin {
 
-    public static final String version = "1.1.7";
+    public static final String version = "1.1.10";
 
     @Inject
     private AbyssalSireScript script;

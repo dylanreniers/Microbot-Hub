@@ -78,6 +78,14 @@ public class BankRefillAction implements GolemAction {
         Rs2Bank.depositAllExcept(keepChisel, GolemConstants.HAMMER, GolemConstants.IMCANDO_HAMMER,
                 GolemConstants.FUR_POUCH_OPEN, GolemConstants.FUR_POUCH_CLOSED,
                 GolemConstants.GEM_BAG, GolemConstants.GEM_BAG_OPEN);
+        // depositAllExcept keeps every copy of the kept chisel — bank extra jeweller's chisels so exactly one remains.
+        while (Rs2Inventory.count(keepChisel) > 1 && Rs2Bank.isOpen()) {
+            int before = Rs2Inventory.count(keepChisel);
+            Rs2Bank.depositOne(keepChisel);
+            if (!sleepUntil(() -> Rs2Inventory.count(keepChisel) < before, 2000)) {
+                break;
+            }
+        }
 
         // Only refill furs when the pouch is actually empty; if we only came to bank the chisel, don't
         // needlessly withdraw furs (which could leave leftovers when the pouch is already full).

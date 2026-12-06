@@ -161,9 +161,17 @@ final class GolemHelpers {
                 ? GolemConstants.JEWELLERS_CHISEL : GolemConstants.CHISEL;
     }
 
-    /** True when both chisels are held — the regular one is then redundant and should be banked. */
+    /** Chisels held, regular and jeweller's combined. */
+    static int chiselCount() {
+        return Rs2Inventory.count(GolemConstants.CHISEL) + Rs2Inventory.count(GolemConstants.JEWELLERS_CHISEL);
+    }
+
+    /**
+     * True when more than one chisel is held (regular + jeweller's, or two jeweller's) — the extras eat
+     * a batch slot ({@link #maxGolemsThatFit} reserves only one), so mining can never finish the batch.
+     */
     static boolean hasRedundantChisel() {
-        return Rs2Inventory.hasItem(GolemConstants.JEWELLERS_CHISEL) && Rs2Inventory.hasItem(GolemConstants.CHISEL);
+        return chiselCount() > 1;
     }
 
     static boolean hasGemBag() {

@@ -48,8 +48,8 @@ public class Phase3Action implements SireAction {
         if (ctx.isExploding()) {
             WorldPoint escape = SireHelpers.explosionEscapeTile(pools);
             boolean arrived = SireHelpers.walkOnce(ctx, escape);
-            log.info("[sire] explosion escape -> {} (pos={}, hp={}, arrived={})",
-                    escape, SireHelpers.playerLocation(), SireHelpers.hp(), arrived);
+            log.info("[sire] explosion escape -> {} (pos={}, dest={}, hp={}, arrived={})",
+                    escape, SireHelpers.playerLocation(), SireHelpers.walkDestination(), SireHelpers.hp(), arrived);
             ctx.setAttackAfterMove(true); // re-attack once we recover; we've moved off the Sire
             return arrived ? "explosion-wait-recover" : "explosion-run";
         }
@@ -67,6 +67,25 @@ public class Phase3Action implements SireAction {
             SireHelpers.walkOnce(ctx, dance);
             ctx.setAttackAfterMove(true); // re-attack once we arrive; the walk broke the interaction
             return "miasma-dodge";
+        }
+
+        // 2b) Finish the dodge before re-engaging. The pool check above clears the moment we step off the
+        // pool, so the attack click below used to cancel the walk one tile in (A and B are two tiles
+        // apart) and leave us standing between them. Keep walking until we're actually on the tile.
+        WorldPoint pending = pendingDodgeTile(ctx, pools);
+        if (pending != null) {
+            SireHelpers.walkOnce(ctx, pending);
+            ctx.setAttackAfterMove(true);
+            return "dodge-walking";
+        }
+
+        // 2c) The Sire is winding up the explosion (id 5891): no new attack clicks. Attacking from a dance
+        // tile walks us toward the Sire, and the knockback stun that follows swallows our escape click —
+        // so once it wears off we finished that attack walk and ended up underneath the Sire. We re-engage
+        // after the explosion (5908), once the escape walk has arrived.
+        if (ctx.getCurrentSireId() == SireConstants.SIRE_PREP_EXPLOSION) {
+            ctx.setAttackAfterMove(true);
+            return "explosion-prep-hold";
         }
 
         // Hold combat until melee gear is on.
@@ -94,6 +113,31 @@ public class Phase3Action implements SireAction {
         }
         SireHelpers.forceAttackSire();
         return "attack";
+    }
+
+    /** Give up on a dodge walk that hasn't arrived this long after its last click (blocked / stuck). */
+    private static final long DODGE_TIMEOUT_MS = 3000;
+
+    /**
+     * The phase-3 dodge/escape tile we're still walking to, or null if there's none (arrived, timed out,
+     * or the target isn't a phase-3 tile — e.g. a stale phase-2 dodge). If a pool has since landed on
+     * the target, switch to a clear dance tile instead.
+     */
+    private WorldPoint pendingDodgeTile(SireContext ctx, Set<WorldPoint> pools) {
+        WorldPoint target = ctx.getLastWalkTarget();
+        if (target == null || SireHelpers.atTile(target)) {
+            ctx.setLastWalkTarget(null);
+            return null;
+        }
+        boolean phase3Tile = target.equals(SireConstants.PHASE3_TILE_A)
+                || target.equals(SireConstants.PHASE3_TILE_B)
+                || target.equals(SireConstants.PHASE3_ESCAPE_A)
+                || target.equals(SireConstants.PHASE3_ESCAPE_B);
+        if (!phase3Tile || System.currentTimeMillis() - ctx.getLastWalkMs() > DODGE_TIMEOUT_MS) {
+            ctx.setLastWalkTarget(null);
+            return null;
+        }
+        return SireHelpers.miasmaOn(pools, target) ? safeDanceTile(pools) : target;
     }
 
     /**

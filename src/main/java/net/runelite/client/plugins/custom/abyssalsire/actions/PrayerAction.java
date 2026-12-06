@@ -11,8 +11,8 @@ import net.runelite.client.plugins.microbot.util.prayer.Rs2PrayerEnum;
  * Keeps the right prayers up for the phase:
  * <ul>
  *   <li><b>Phase 1</b> (ranging respiratory systems): best offensive range prayer, no overhead.</li>
- *   <li><b>Phase 2</b> (melee the standing Sire): best offensive melee prayer; Protect from Melee only
- *       once the Sire is fully exposed and attacking (id 5890).</li>
+ *   <li><b>Phase 2</b> (melee the standing Sire): best offensive melee prayer; Protect from Melee from the
+ *       opening spec dump onward, or once the Sire is fully exposed and attacking (id 5890).</li>
  *   <li><b>Phase 3</b> (walk / explosion): Protect from Missiles + best offensive melee prayer.</li>
  * </ul>
  * Only the wanted overhead is enabled — overheads are mutually exclusive in-game, so enabling one
@@ -50,8 +50,10 @@ public class PrayerAction implements SireAction {
         switch (phase) {
             case PHASE2:
                 // The Sire can't melee us until it's fully exposed (id 5890); hold the overhead until then
-                // instead of burning prayer on the standing/transition states earlier in phase 2.
-                if (state.context().getCurrentSireId() == SireConstants.SIRE_PHASE2_MELEE) {
+                // instead of burning prayer on the standing/transition states earlier in phase 2 — except
+                // once the opening spec dump has started, so it's already up when the Sire first swings.
+                if (state.context().getCurrentSireId() == SireConstants.SIRE_PHASE2_MELEE
+                        || state.context().getSpecStartMs() != 0) {
                     enableOverhead(Rs2PrayerEnum.PROTECT_MELEE);
                 }
                 break;

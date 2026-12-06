@@ -40,7 +40,7 @@ import java.util.*;
 )
 @UnderDevelopment
 public class CustomMixologyPlugin extends Plugin {
-    public final static String version = "1.3.1";
+    public final static String version = "1.3.3";
 
     @Inject
     private Client client;

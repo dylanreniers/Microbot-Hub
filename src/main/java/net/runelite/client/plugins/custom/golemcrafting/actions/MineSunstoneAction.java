@@ -112,6 +112,14 @@ public class MineSunstoneAction implements GolemAction {
                 && GolemHelpers.sunstoneCount() < target
                 && !Thread.currentThread().isInterrupted()) {
 
+            // A chisel looted mid-trip (golem drop) would eat a batch slot and leave us mining a full
+            // inventory forever — bank the extra right away.
+            if (GolemHelpers.hasRedundantChisel()) {
+                log.info("[golem] extra chisel picked up mid-trip — banking it");
+                ctx.setPhase(GolemPhase.BANKING);
+                return "bank-chisel";
+            }
+
             // Scroll boxes always block the batch; loose uncut gems only when we're not keeping them for
             // the gem bag. Drop them so mining can keep filling up.
             GolemHelpers.dropMiningJunk(ctx.isUseGemBag());

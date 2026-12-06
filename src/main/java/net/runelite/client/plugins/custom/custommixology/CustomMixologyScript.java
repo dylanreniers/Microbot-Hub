@@ -70,7 +70,6 @@ public class CustomMixologyScript extends Script {
     private int hopperMox, hopperAga, hopperLye;
     private int lastAgitatorClickTick = -1;
     private int lastRetortClickTick = -1;
-    private int lastRefinerClickTick = -1;
     // Station used last, so stock potions are processed without walking to another station.
     private PotionModifier lastStation = PotionModifier.CONCENTRATED;
 
@@ -292,13 +291,9 @@ public class CustomMixologyScript extends Script {
 
     private void refineHerbs(CustomMixologyConfig config) {
         if (config.useQuickActionRefiner()) {
-            // One click per tick doubles the refiner speed; extra clicks inside a tick are wasted.
-            int tick = currentTick();
-            if (tick == lastRefinerClickTick) return;
-            if (Microbot.getRs2TileObjectCache().query().withId(ObjectID.MM_LAB_MILL).interact()) {
-                lastRefinerClickTick = tick;
-                if (!Rs2Player.isAnimating()) Rs2Player.waitForAnimation();
-            }
+            // Each click adds a herb and a herb can go in every tick, so spam click instead of waiting out the animation.
+            Microbot.getRs2TileObjectCache().query().withId(ObjectID.MM_LAB_MILL).interact();
+            sleep(Rs2Random.between(300, 600));
             return;
         }
         if (Rs2Player.isAnimating()) return;
@@ -395,6 +390,7 @@ public class CustomMixologyScript extends Script {
                 .filter(t -> !CustomMixologyOrderSelector.isSingle(t))
                 .filter(t -> config.orderStrategy() != OrderStrategy.SINGLE_RESIN
                         || CustomMixologyOrderSelector.count(t, config.preferredResin()) > 0)
+                .filter(t -> config.orderStrategy() != OrderStrategy.LIMIT_AGA || !CustomMixologyOrderSelector.isAgaHeavy(t))
                 .collect(Collectors.toCollection(() -> EnumSet.noneOf(PotionType.class)));
     }
 

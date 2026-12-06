@@ -91,4 +91,19 @@ class CustomMixologyOrderSelectorTest {
         CustomMixologyOrderSelector.select(o, OrderStrategy.SINGLE_RESIN, PotionComponent.LYE);
         assertEquals("010", selected(o));
     }
+
+    @Test
+    void limitAgaSkipsOnlyPotionsWithTwoOrMoreAga() {
+        // AAA, AAM skipped; MAL (1 aga) made
+        List<CustomPotionOrder> o = orders(PotionType.ALCO_AUGMENTATOR, PotionType.AZURE_AURA_MIX, PotionType.MIXALOT);
+        CustomMixologyOrderSelector.select(o, OrderStrategy.LIMIT_AGA, PotionComponent.LYE);
+        assertEquals("001", selected(o));
+    }
+
+    @Test
+    void limitAgaOnlyAgaHeavyMakesTheLeastAga() {
+        List<CustomPotionOrder> o = orders(PotionType.AZURE_AURA_MIX, PotionType.ALCO_AUGMENTATOR, PotionType.ALCO_AUGMENTATOR);
+        CustomMixologyOrderSelector.select(o, OrderStrategy.LIMIT_AGA, PotionComponent.LYE);
+        assertEquals("100", selected(o));
+    }
 }

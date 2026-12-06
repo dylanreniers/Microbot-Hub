@@ -47,6 +47,9 @@ public final class CustomMixologyOrderSelector {
             case OPTIMISED_POINT_DISTRIBUTION:
                 selectOptimisedPointDistribution(orders, resin);
                 break;
+            case LIMIT_AGA:
+                selectLimitAga(orders);
+                break;
             case ALL_ORDERS:
             default:
                 orders.forEach(o -> o.setSelected(true));
@@ -141,6 +144,20 @@ public final class CustomMixologyOrderSelector {
                 .sorted(speedComparator())
                 .filter(o -> remaining.remove(o.potionType().abbreviation()))
                 .forEach(o -> o.setSelected(true));
+    }
+
+    public static boolean isAgaHeavy(PotionType type) {
+        return count(type, PotionComponent.AGA) >= 2;
+    }
+
+    private static void selectLimitAga(List<CustomPotionOrder> orders) {
+        orders.stream().filter(o -> !isAgaHeavy(o.potionType())).forEach(o -> o.setSelected(true));
+        if (orders.stream().anyMatch(CustomPotionOrder::selected)) return;
+        // Only aga-heavy orders: refresh the board with the least aga, then the fastest station.
+        orders.stream()
+                .min(Comparator.<CustomPotionOrder>comparingInt(o -> count(o.potionType(), PotionComponent.AGA))
+                        .thenComparing(speedComparator()))
+                .ifPresent(o -> o.setSelected(true));
     }
 
     private static Optional<CustomPotionOrder> fastest(List<CustomPotionOrder> orders) {

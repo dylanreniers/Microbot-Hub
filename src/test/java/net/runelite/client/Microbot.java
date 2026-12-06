@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.stream.Collectors;
 
 import net.runelite.client.plugins.custom.arrowmaker.ArrowPlugin;
+import net.runelite.client.plugins.custom.custommixology.CustomMixologyPlugin;
 import net.runelite.client.plugins.microbot.GiantSeaweedFarmer.GiantSeaweedFarmerPlugin;
 import net.runelite.client.plugins.microbot.agentserver.AgentServerPlugin;
 import net.runelite.client.plugins.microbot.aiofighter.AIOFighterPlugin;
@@ -64,7 +65,8 @@ public class Microbot
 			MixologyPlugin.class,
 			ArrowPlugin.class,
 			VorkathPlugin.class,
-			NmzPlugin.class
+			NmzPlugin.class,
+			CustomMixologyPlugin.class
 //			CgPrepPlugin.class
 	};
 

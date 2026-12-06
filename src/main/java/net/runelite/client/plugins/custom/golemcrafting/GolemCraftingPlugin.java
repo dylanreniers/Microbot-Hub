@@ -31,7 +31,7 @@ import java.util.regex.Pattern;
 @Slf4j
 public class GolemCraftingPlugin extends Plugin {
 
-    public static final String version = "1.0.0";
+    public static final String version = "1.0.1";
 
     /** Pulls the fur count out of the pouch's Check message, e.g. "... contains 24 x Dashing kebbit fur". */
     private static final Pattern FUR_COUNT = Pattern.compile("(\\d+)");

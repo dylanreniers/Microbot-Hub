@@ -171,27 +171,55 @@ public final class SireHelpers {
     }
 
     /** Re-click a pending dodge/escape walk only after this long without moving (a missed click). */
-    private static final long WALK_RECLICK_MS = 900;
+    private static final long WALK_RECLICK_MS = 600;
+    /** Re-click after this long when the game is walking us to the WRONG tile (the click drifted). */
+    private static final long WALK_CORRECT_MS = 300;
 
     /**
-     * Click to walk to {@code tile} once and let the walk run: re-clicks only for a NEW target, or when
-     * the last click to this tile apparently missed (not moving, {@value #WALK_RECLICK_MS}ms on). Replaces
-     * per-tick spam-clicking in phase 3, where the repeated walk + attack clicks fought each other.
-     * Safe to call from the client thread. Returns true once we're on the tile.
+     * Click to walk to {@code tile} once and let the walk run: re-clicks only for a NEW target, when the
+     * last click to this tile apparently missed (not moving, {@value #WALK_RECLICK_MS}ms on), or when the
+     * game's walk destination is a different tile — the camera follows us while we move, so a click can
+     * land on the neighbouring tile. Replaces per-tick spam-clicking in phase 3, where the repeated walk +
+     * attack clicks fought each other. Safe to call from the client thread. Returns true once we're on
+     * the tile (and clears the pending walk target).
      */
     public static boolean walkOnce(SireContext ctx, WorldPoint tile) {
         if (atTile(tile)) {
+            if (tile.equals(ctx.getLastWalkTarget())) {
+                ctx.setLastWalkTarget(null); // arrived — the dodge is complete
+            }
             return true;
         }
         long now = System.currentTimeMillis();
-        boolean sameTarget = tile.equals(ctx.getLastWalkTarget());
-        if (sameTarget && (Rs2Player.isMoving() || now - ctx.getLastWalkMs() < WALK_RECLICK_MS)) {
-            return false; // already on our way there
+        long sinceClick = now - ctx.getLastWalkMs();
+        if (tile.equals(ctx.getLastWalkTarget())) {
+            // Off course: the game is walking us to another tile (drifted click), or we're moving / still
+            // locked onto the Sire without a walk destination — an earlier Attack is pulling us under it
+            // (seen after the explosion stun swallowed our walk click and the attack resumed).
+            WorldPoint dest = walkDestination();
+            boolean offCourse = dest != null
+                    ? !dest.equals(tile)
+                    : Rs2Player.isMoving() || isAttackingSire();
+            if (offCourse ? sinceClick < WALK_CORRECT_MS
+                    : (Rs2Player.isMoving() || sinceClick < WALK_RECLICK_MS)) {
+                return false; // already on our way there (or give the last click a moment to register)
+            }
+            if (offCourse) {
+                log.info("[sire] walk to {} off course (dest={}, attacking={}) — re-clicking",
+                        tile, dest, isAttackingSire());
+            }
         }
         ctx.setLastWalkTarget(tile);
         ctx.setLastWalkMs(now);
         dodgeClick(tile);
         return false;
+    }
+
+    /** The tile the game is currently walking us to, or null when we're not walking anywhere. */
+    static WorldPoint walkDestination() {
+        Client client = Microbot.getClient();
+        LocalPoint dest = client.getLocalDestinationLocation();
+        return dest == null ? null : WorldPoint.fromLocal(client, dest);
     }
 
     /**
