@@ -23,13 +23,14 @@ import net.runelite.api.events.NpcDespawned;
 import net.runelite.api.events.NpcSpawned;
 import net.runelite.api.events.OverheadTextChanged;
 import net.runelite.client.config.ConfigManager;
+import net.runelite.client.ui.overlay.OverlayManager;
 import net.runelite.client.eventbus.Subscribe;
 import net.runelite.client.events.ConfigChanged;
 import net.runelite.client.plugins.Plugin;
 import net.runelite.client.plugins.PluginDescriptor;
 import net.runelite.client.plugins.UnderDevelopment;
-import net.runelite.client.plugins.custom.araxxor.actions.AraxxorContext;
-import net.runelite.client.plugins.custom.araxxor.actions.SceneTile;
+import net.runelite.client.plugins.custom.araxxor.core.AraxxorContext;
+import net.runelite.client.plugins.custom.araxxor.core.SceneTile;
 import net.runelite.client.plugins.custom.araxxor.constants.AraxxorConstants;
 import net.runelite.client.plugins.microbot.PluginConstants;
 
@@ -39,14 +40,14 @@ import java.util.Set;
 
 /**
  * Custom Araxxor killer (melee, Protect from Melee camped). Fight: re-attack, step off acid every tick of
- * Acid Drip, avoid pools and acidic death splatters, side-step the enraged cleave, lure rupturas under the
+ * Acid Drip, avoid pools and acidic death splatters, step under the enraged cleave, lure rupturas under the
  * boss, kill mirrorbacks/acidics with the range-switch setup, thrall, eat/drink. Between kills:
  * harvest/destroy + loot; low supplies -> house tablet -> POH pool -> Drakan's medallion -> bank -> lair;
  * slayer task done -> POH -> Ver Sinhaza -> stop.
  * <p>
  * All {@code @Subscribe} handlers run on the client thread and are kept LOG-FREE (Microbot's
  * GameChatAppender can deadlock the game loop when logging there) and click-free; they only update the
- * context, which the action pipeline acts on.
+ * context, which the script's loop acts on.
  */
 @PluginDescriptor(
         name = "Araxxor (Custom)",
@@ -63,12 +64,16 @@ import java.util.Set;
 @UnderDevelopment
 public class AraxxorPlugin extends Plugin {
 
-    public static final String version = "0.7.3";
+    public static final String version = "1.3.0";
 
     @Inject
     private Client client;
     @Inject
     private AraxxorScript script;
+    @Inject
+    private OverlayManager overlayManager;
+    @Inject
+    private AraxxorOverlay overlay;
 
     @Provides
     AraxxorConfig provideConfig(ConfigManager configManager) {
@@ -81,11 +86,13 @@ public class AraxxorPlugin extends Plugin {
 
     @Override
     protected void startUp() {
+        overlayManager.add(overlay);
         script.run();
     }
 
     @Override
     protected void shutDown() {
+        overlayManager.remove(overlay);
         script.shutdown();
     }
 
@@ -136,6 +143,8 @@ public class AraxxorPlugin extends Plugin {
             record("ruptura gone");
         } else if (npc.getId() == AraxxorConstants.ARAXXOR_CORPSE_ID) {
             ctx.setCorpsePresent(false);
+        } else if (isEgg(npc.getId())) {
+            ctx.getEggs().remove(SceneTile.of(npc.getLocalLocation()));
         } else if (npc.getId() == AraxxorConstants.ACID_BALL_NPC) {
             // It hit the wall; its splatter tiles (gfx 2923) and trail pools take over from the band.
             ctx.setAcidBallUntilTick(-1);
@@ -163,24 +172,51 @@ public class AraxxorPlugin extends Plugin {
             case AraxxorConstants.MIRRORBACK_ID:
                 if (ctx.getMirrorback() != npc) {
                     ctx.setMirrorback(npc);
-                    record("mirrorback hatched at " + SceneTile.of(npc.getLocalLocation()));
+                    onHatch(npc, "mirrorback");
                 }
                 break;
             case AraxxorConstants.ACIDIC_ID:
                 if (ctx.getAcidic() != npc) {
                     ctx.setAcidic(npc);
-                    record("acidic hatched at " + SceneTile.of(npc.getLocalLocation()));
+                    onHatch(npc, "acidic");
                 }
                 break;
             case AraxxorConstants.RUPTURA_ID:
                 if (ctx.getRuptura() != npc) {
                     ctx.setRuptura(npc);
-                    record("ruptura hatched at " + SceneTile.of(npc.getLocalLocation()));
+                    onHatch(npc, "ruptura");
+                }
+                break;
+            case AraxxorConstants.EGG_WHITE_ID:
+            case AraxxorConstants.EGG_RED_ID:
+            case AraxxorConstants.EGG_GREEN_ID:
+                SceneTile egg = SceneTile.of(npc.getLocalLocation());
+                if (egg != null) {
+                    ctx.getEggs().put(egg, npc.getId());
+                    ctx.getEggRing().add(egg);
                 }
                 break;
             default:
                 break;
         }
+    }
+
+    /** An araxyte came out of its egg: the next egg to hatch is the next one clockwise from here. */
+    private void onHatch(NPC npc, String name) {
+        SceneTile tile = SceneTile.of(npc.getLocalLocation());
+        if (tile != null) {
+            ctx().setLastHatchTile(tile);
+            if (ctx().getFirstHatchId() == null) {
+                ctx().setFirstHatchId(npc.getId());
+            }
+            ctx().getEggRing().add(tile);
+        }
+        record(name + " hatched at " + tile);
+    }
+
+    private static boolean isEgg(int id) {
+        return id == AraxxorConstants.EGG_WHITE_ID || id == AraxxorConstants.EGG_RED_ID
+                || id == AraxxorConstants.EGG_GREEN_ID;
     }
 
     // ---- Boss signals -------------------------------------------------------------------------
@@ -189,7 +225,11 @@ public class AraxxorPlugin extends Plugin {
     public void onAnimationChanged(AnimationChanged event) {
         AraxxorContext ctx = ctx();
         int animation = event.getActor().getAnimation();
-        if (event.getActor() == ctx.getBoss()) {
+        if (event.getActor() == client.getLocalPlayer()) {
+            if (animation != -1 && !AraxxorConstants.PLAYER_NON_ATTACK_ANIMS.contains(animation)) {
+                ctx.setPlayerSwingTick(client.getTickCount());
+            }
+        } else if (event.getActor() == ctx.getBoss()) {
             switch (animation) {
                 case AraxxorConstants.ANIM_ACID_DRIP:
                     ctx.setAcidDripCastTick(client.getTickCount());
@@ -337,6 +377,10 @@ public class AraxxorPlugin extends Plugin {
         }
         ctx.setCleaveTiles(tiles);
         ctx.setCleaveTick(tick);
+        if (!ctx.isEnraged()) {
+            ctx.setEnraged(true); // only an enraged Araxxor cleaves (backstop for a missed enrage animation)
+            record("araxxor enraged (first cleave)");
+        }
         record("cleave! player " + player + " boss " + centre + " -> danger " + tiles);
     }
 
@@ -420,11 +464,6 @@ public class AraxxorPlugin extends Plugin {
             int scale = boss.getHealthScale();
             if (ratio >= 0 && scale > 0) {
                 ctx.setBossHp(Math.round(AraxxorConstants.ARAXXOR_MAX_HP * (float) ratio / scale));
-                // Backstop for a missed enrage animation.
-                if (!ctx.isEnraged() && ctx.getBossHp() <= AraxxorConstants.ENRAGE_HP) {
-                    ctx.setEnraged(true);
-                    record("araxxor enraged (by HP " + ctx.getBossHp() + ")");
-                }
             }
         } else {
             ctx.setEngaged(false);

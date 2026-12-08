@@ -1,4 +1,4 @@
-package net.runelite.client.plugins.custom.araxxor.actions;
+package net.runelite.client.plugins.custom.araxxor.core;
 
 import lombok.extern.slf4j.Slf4j;
 import net.runelite.api.Client;
@@ -28,8 +28,8 @@ import java.util.function.Predicate;
 import java.util.function.Supplier;
 
 /**
- * Lair geometry and movement shared by the dodge, ruptura, minion and attack actions. Everything is in
- * scene coordinates (the lair is an instance).
+ * Lair geometry, movement and clicks used by the fight loop and the trip. Everything is in scene
+ * coordinates (the lair is an instance).
  */
 @Slf4j
 public final class AraxxorHelpers {
@@ -78,6 +78,21 @@ public final class AraxxorHelpers {
                 Rs2Inventory.wield(item.getId());
             }
         }
+    }
+
+    /** True while we're attacking / walking to attack this NPC. Client thread read. */
+    public static boolean isInteractingWith(NPC npc) {
+        return npc != null && Boolean.TRUE.equals(Microbot.getClientThread().runOnClientThreadOptional(() -> {
+            Player me = Microbot.getClient().getLocalPlayer();
+            return me != null && me.getInteracting() == npc;
+        }).orElse(false));
+    }
+
+    /** "Attack" on the nearest NPC with this id (cache query + interact on the client thread). */
+    public static boolean attack(int npcId) {
+        return Boolean.TRUE.equals(Microbot.getClientThread().invoke((Supplier<Boolean>) () -> Microbot.getRs2NpcCache().query()
+                .withId(npcId)
+                .interact("Attack")));
     }
 
     /** Our tile, read on the client thread. */

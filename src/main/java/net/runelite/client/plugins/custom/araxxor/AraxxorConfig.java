@@ -37,22 +37,6 @@ public interface AraxxorConfig extends Config {
         }
     }
 
-    enum EnrageMethod {
-        WALK_UNDER("Walk under (cleave hits him)"),
-        SIDE_STEP("Side-step the cleave");
-
-        private final String label;
-
-        EnrageMethod(String label) {
-            this.label = label;
-        }
-
-        @Override
-        public String toString() {
-            return label;
-        }
-    }
-
     enum CorpseChoice {
         HARVEST("Harvest"),
         DESTROY("Destroy");
@@ -116,19 +100,6 @@ public interface AraxxorConfig extends Config {
     )
     default OffensivePrayer offensivePrayer() {
         return OffensivePrayer.PIETY;
-    }
-
-    @ConfigItem(
-            keyName = "enrageMethod",
-            name = "Enrage method",
-            description = "Walk under: stand under Araxxor when he shouts so the cleave hits him, step out and hit him, "
-                    + "walk back under before the next shout (araxytes are ignored while enraged). "
-                    + "Side-step: dodge each cleave sideways.",
-            section = fightSection,
-            position = 1
-    )
-    default EnrageMethod enrageMethod() {
-        return EnrageMethod.WALK_UNDER;
     }
 
     @ConfigItem(

@@ -1,42 +1,52 @@
-package net.runelite.client.plugins.custom.araxxor.actions;
+package net.runelite.client.plugins.custom.araxxor;
 
 import lombok.extern.slf4j.Slf4j;
 import net.runelite.api.Skill;
 import net.runelite.api.coords.WorldPoint;
-import net.runelite.client.plugins.custom.araxxor.AraxxorPlugin;
 import net.runelite.client.plugins.custom.araxxor.constants.AraxxorConstants;
+import net.runelite.client.plugins.custom.araxxor.core.AraxxorContext;
+import net.runelite.client.plugins.custom.araxxor.core.AraxxorHelpers;
+import net.runelite.client.plugins.custom.araxxor.core.SceneTile;
 import net.runelite.client.plugins.microbot.Microbot;
 import net.runelite.client.plugins.microbot.api.tileobject.models.Rs2TileObjectModel;
 import net.runelite.client.plugins.microbot.util.Rs2InventorySetup;
 import net.runelite.client.plugins.microbot.util.bank.Rs2Bank;
 import net.runelite.client.plugins.microbot.util.camera.Rs2Camera;
 import net.runelite.client.plugins.microbot.util.dialogues.Rs2Dialogue;
+import net.runelite.client.plugins.microbot.util.grounditem.LootingParameters;
+import net.runelite.client.plugins.microbot.util.grounditem.Rs2GroundItem;
 import net.runelite.client.plugins.microbot.util.inventory.Rs2Inventory;
+import net.runelite.client.plugins.microbot.util.inventory.Rs2ItemModel;
+import net.runelite.client.plugins.microbot.util.misc.Rs2Potion;
 import net.runelite.client.plugins.microbot.util.player.Rs2Player;
 import net.runelite.client.plugins.microbot.util.poh.PohTeleports;
 import net.runelite.client.plugins.microbot.util.prayer.Rs2Prayer;
+import net.runelite.client.plugins.microbot.util.prayer.Rs2PrayerEnum;
 import net.runelite.client.plugins.microbot.util.skills.slayer.Rs2Slayer;
 import net.runelite.client.plugins.microbot.util.walker.Rs2Walker;
 
+import java.util.List;
 import java.util.function.BooleanSupplier;
+import java.util.function.Supplier;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import static net.runelite.client.plugins.microbot.util.Global.sleep;
 import static net.runelite.client.plugins.microbot.util.Global.sleepUntil;
 
 /**
- * Leaves for supplies (TRAVEL) or ends the run (FINISH), as ONE blocking sequence on the tick worker — the
- * Rs2 teleport/bank/walk helpers all block, so a linear script fits them better than a per-tick machine:
+ * The blocking, linear parts of the run — the Rs2 teleport/bank/walk helpers all block, so these are plain
+ * step-by-step methods called from the script loop:
  * <ul>
- *   <li>house tablet (skipped when we're already outside the lair at full HP/prayer) -> POH pool</li>
- *   <li>Drakan's medallion -> Ver Sinhaza</li>
- *   <li>FINISH, or no slayer task left: stop the plugin here</li>
- *   <li>bank: load the melee setup</li>
- *   <li>walk to the cave north-east of Darkmeyer -> Enter -> web tunnel -> wait for the lair</li>
+ *   <li>{@link #postKill()}: harvest/destroy the corpse, loot, decide: next kill, restock or finish</li>
+ *   <li>{@link #travel()}: house tablet (skipped when already outside at full HP/prayer) -> POH pool ->
+ *       Drakan's medallion -> Ver Sinhaza -> (FINISH / no task: stop) -> bank: load the melee setup ->
+ *       cave north-east of Darkmeyer -> web tunnel -> lair</li>
  * </ul>
- * Any failed step stops the bot (STOPPED) rather than looping, so the problem is visible.
+ * Any failed trip step stops the bot (STOPPED) rather than looping, so the problem is visible.
  */
 @Slf4j
-public class TripAction implements AraxxorAction {
+public class AraxxorTrip {
 
     private static final int STEP_TIMEOUT_MS = 20_000;
     private static final int WALK_TIMEOUT_MS = 120_000;
@@ -51,62 +61,147 @@ public class TripAction implements AraxxorAction {
     private static final int ARENA_RUN_TILES = 6;
     private static final int TUNNEL_TIMEOUT_MS = 10_000;
 
-    @Override
-    public int order() {
-        return 800;
+    private static final Pattern DOSES = Pattern.compile("\\((\\d)\\)$");
+    private static final int CORPSE_ATTEMPTS = 3;
+    private static final int CORPSE_TIMEOUT_MS = 5_000;
+    /** Harvest puts the loot in the inventory; only what doesn't fit lands on the floor. */
+    private static final long LOOT_MAX_MS = 12_000;
+
+    private final AraxxorContext ctx;
+    private final AraxxorConfig config;
+
+    public AraxxorTrip(AraxxorContext ctx, AraxxorConfig config) {
+        this.ctx = ctx;
+        this.config = config;
     }
 
-    @Override
-    public String key() {
-        return "trip";
+    /** The corpse is there: use it, loot, and set the next phase. */
+    public void postKill() {
+        ctx.setPhase(AraxxorContext.Phase.POST_KILL);
+        ctx.setKills(ctx.getKills() + 1);
+        log.info("[araxxor] kill #{} done", ctx.getKills());
+        Rs2Prayer.disableAllPrayers();
+
+        AraxxorConfig.CorpseChoice choice = config.corpseChoice();
+        if (!useCorpse(choice)) {
+            log.warn("[araxxor] couldn't {} the corpse — stopping", choice);
+            ctx.setPhase(AraxxorContext.Phase.STOPPED);
+            return;
+        }
+        if (choice == AraxxorConfig.CorpseChoice.HARVEST) {
+            loot();
+        }
+
+        AraxxorContext.Phase next = nextPhase();
+        log.info("[araxxor] after kill #{}: {} food, {} prayer doses, task left {} -> {}", ctx.getKills(),
+                Rs2Inventory.getInventoryFood().size(), prayerDoses(), Rs2Slayer.getSlayerTaskSize(), next);
+        ctx.setPhase(next);
     }
 
-    @Override
-    public boolean needsExecution(AraxxorState state) {
-        AraxxorContext.Phase phase = state.context().getPhase();
-        return phase == AraxxorContext.Phase.TRAVEL || phase == AraxxorContext.Phase.FINISH;
+    private boolean useCorpse(AraxxorConfig.CorpseChoice choice) {
+        String option = choice.getOption();
+        for (int attempt = 1; attempt <= CORPSE_ATTEMPTS && ctx.isCorpsePresent(); attempt++) {
+            Boolean clicked = Microbot.getClientThread().invoke((Supplier<Boolean>) () -> Microbot.getRs2NpcCache().query()
+                    .withId(AraxxorConstants.ARAXXOR_CORPSE_ID)
+                    .interact(option));
+            log.info("[araxxor] {} corpse (attempt {}) -> {}", option, attempt, clicked);
+            if (choice == AraxxorConfig.CorpseChoice.DESTROY
+                    && sleepUntil(Rs2Dialogue::isInDialogue, 3_000)) {
+                // Confirmation prompt; the exact wording isn't recorded yet.
+                Rs2Dialogue.clickOption("Yes", "Destroy");
+            }
+            if (sleepUntil(() -> !ctx.isCorpsePresent(), CORPSE_TIMEOUT_MS)) {
+                return true;
+            }
+        }
+        return !ctx.isCorpsePresent();
     }
 
-    @Override
-    public Object execute(AraxxorState state) {
-        AraxxorContext ctx = state.context();
+    private void loot() {
+        LootingParameters all = new LootingParameters(0, Integer.MAX_VALUE, AraxxorConstants.LOOT_RANGE, 1, 0,
+                false, false, new String[0]);
+        long deadline = System.currentTimeMillis() + LOOT_MAX_MS;
+        sleep(1_200, 1_800); // let any overflow land
+        while (System.currentTimeMillis() < deadline) {
+            if (Rs2Inventory.isFull() && !Rs2Inventory.getInventoryFood().isEmpty()) {
+                Rs2Player.eatAt(100, true);
+                sleep(600, 900);
+            }
+            boolean looted = Rs2GroundItem.lootItemBasedOnValue(all);
+            looted |= Rs2GroundItem.lootUntradables(all);
+            looted |= Rs2GroundItem.lootCoins(all);
+            if (!looted) {
+                return;
+            }
+            sleep(600, 900);
+        }
+    }
+
+    private AraxxorContext.Phase nextPhase() {
+        if (config.stopWhenTaskDone() && !Rs2Slayer.hasSlayerTask()) {
+            return AraxxorContext.Phase.FINISH;
+        }
+        if (Rs2Inventory.getInventoryFood().size() < config.minFood()
+                || prayerDoses() < config.minPrayerDoses()) {
+            return AraxxorContext.Phase.TRAVEL;
+        }
+        return AraxxorContext.Phase.FIGHT;
+    }
+
+    private static int prayerDoses() {
+        int doses = 0;
+        for (Rs2ItemModel item : Rs2Inventory.all()) {
+            String name = item.getName();
+            if (name == null) {
+                continue;
+            }
+            for (String base : Rs2Potion.getPrayerPotionsVariants()) {
+                if (name.toLowerCase().startsWith(base.toLowerCase() + "(")) {
+                    Matcher m = DOSES.matcher(name);
+                    doses += m.find() ? Integer.parseInt(m.group(1)) : 1;
+                    break;
+                }
+            }
+        }
+        return doses;
+    }
+
+    /** TRAVEL or FINISH: one blocking trip; sets the phase it ends in. */
+    public void travel() {
         boolean finishing = ctx.getPhase() == AraxxorContext.Phase.FINISH;
         // The client's can't-reach recovery web-walks to the object, but the walker can't path inside the POH
         // instance; the game's own click-to-walk reaches house objects fine, so switch it off for the trip.
         boolean cantReachDetection = Microbot.isCantReachTargetDetectionEnabled;
         Microbot.isCantReachTargetDetectionEnabled = false;
         try {
-            if (runTrip(state, finishing)) {
-                return finishing ? "finished" : "in-lair";
+            if (runTrip(finishing)) {
+                return;
             }
             if (inLair()) {
                 // Never go idle inside the lair: keep praying/eating/fighting (the escape re-triggers if needed).
                 log.error("[araxxor] couldn't leave the lair — back to fighting");
                 Microbot.log("Araxxor: couldn't leave the lair — fighting on.");
                 ctx.setPhase(AraxxorContext.Phase.FIGHT);
-                return "stuck-in-lair";
+                return;
             }
             log.error("[araxxor] trip aborted; the bot is now idle. Check the step above.");
             Microbot.log("Araxxor: trip aborted — the bot is idle. See the [araxxor] log lines for the failed step.");
             ctx.setPhase(AraxxorContext.Phase.STOPPED);
-            return "aborted";
         } catch (Exception ex) {
             log.error("[araxxor] trip threw; aborting.", ex);
             Microbot.log("Araxxor: trip failed with an error — the bot is idle.");
             ctx.setPhase(AraxxorContext.Phase.STOPPED);
-            return "error";
         } finally {
             Microbot.isCantReachTargetDetectionEnabled = cantReachDetection;
         }
     }
 
-    private boolean runTrip(AraxxorState state, boolean finishing) {
-        AraxxorContext ctx = state.context();
+    private boolean runTrip(boolean finishing) {
         Rs2Prayer.disableAllPrayers();
 
         if (ctx.isDirectToLair() && !finishing) {
             ctx.setDirectToLair(false);
-            return goStraightToLair(state);
+            return goStraightToLair();
         }
 
         boolean needsRestore = !isHpFull() || !isPrayerFull() || inLair();
@@ -119,17 +214,17 @@ public class TripAction implements AraxxorAction {
             return false;
         }
 
-        if (finishing || (state.config().stopWhenTaskDone() && !Rs2Slayer.hasSlayerTask())) {
+        if (finishing || (config.stopWhenTaskDone() && !Rs2Slayer.hasSlayerTask())) {
             log.info("[araxxor] slayer task done after {} kills — stopping at Ver Sinhaza", ctx.getKills());
             ctx.setPhase(AraxxorContext.Phase.STOPPED);
             Microbot.stopPlugin(AraxxorPlugin.class);
             return true;
         }
 
-        if (state.config().restockAtBank() && !restock(ctx.getMeleeSetup())) {
+        if (config.restockAtBank() && !restock(ctx.getMeleeSetup())) {
             return false;
         }
-        if (!enterCave() || !enterLair(ctx)) {
+        if (!enterCave() || !enterLair()) {
             return false;
         }
         ctx.setPhase(AraxxorContext.Phase.FIGHT);
@@ -141,9 +236,8 @@ public class TripAction implements AraxxorAction {
      * Started geared and stocked (inventory matches the melee setup): no POH, no bank. Medallion only when
      * we're not already near the cave; skip the entrance when we're already inside it.
      */
-    private boolean goStraightToLair(AraxxorState state) {
-        AraxxorContext ctx = state.context();
-        if (state.config().stopWhenTaskDone() && !Rs2Slayer.hasSlayerTask()) {
+    private boolean goStraightToLair() {
+        if (config.stopWhenTaskDone() && !Rs2Slayer.hasSlayerTask()) {
             log.info("[araxxor] no slayer task — nothing to do");
             ctx.setPhase(AraxxorContext.Phase.STOPPED);
             Microbot.stopPlugin(AraxxorPlugin.class);
@@ -153,10 +247,12 @@ public class TripAction implements AraxxorAction {
         if (!inCave() && !near(AraxxorConstants.CAVE_ENTRANCE, NEAR_CAVE_DISTANCE) && !medallionToVerSinhaza()) {
             return false;
         }
-        if (!inCave() && !enterCave()) {
+        if (inCave()) {
+            prepForCave(); // started inside the cave: still prep before the walk to the tunnel
+        } else if (!enterCave()) {
             return false;
         }
-        if (!enterLair(ctx)) {
+        if (!enterLair()) {
             return false;
         }
         ctx.setPhase(AraxxorContext.Phase.FIGHT);
@@ -298,6 +394,7 @@ public class TripAction implements AraxxorAction {
             log.warn("[araxxor] didn't reach the cave entrance");
             return false;
         }
+        prepForCave();
         if (!clickObject(AraxxorConstants.CAVE_ENTRANCE_ID, "Enter")) {
             return false;
         }
@@ -313,7 +410,43 @@ public class TripAction implements AraxxorAction {
         return true;
     }
 
-    private boolean enterLair(AraxxorContext ctx) {
+    /**
+     * At the cave entrance (user, 2026-12-08): a sip of anti-venom and Protect from Melee on, so the aggressive
+     * araxytes on the way to the tunnel cost less. The fight keeps both up from there.
+     */
+    private void prepForCave() {
+        Rs2ItemModel antiVenom = firstDosed(Rs2Potion.getAntiVenomVariants());
+        if (antiVenom != null) {
+            boolean drank = Rs2Inventory.interact(antiVenom, "Drink");
+            log.info("[araxxor] cave prep: anti-venom ({}) -> {}", antiVenom.getName(), drank);
+            sleep(1_200, 1_500);
+        } else {
+            log.warn("[araxxor] cave prep: no anti-venom in the inventory");
+        }
+        if (!Rs2Prayer.isPrayerActive(Rs2PrayerEnum.PROTECT_MELEE)) {
+            Rs2Prayer.toggle(Rs2PrayerEnum.PROTECT_MELEE); // 1-arg: the 2-arg toggle can block for 10s
+            boolean on = sleepUntil(() -> Rs2Prayer.isPrayerActive(Rs2PrayerEnum.PROTECT_MELEE), 2_000);
+            log.info("[araxxor] cave prep: Protect from Melee -> {}", on);
+        }
+    }
+
+    /** A dosed potion whose name starts with one of {@code names} (e.g. "Extended anti-venom+(3)"). */
+    private static Rs2ItemModel firstDosed(List<String> names) {
+        for (Rs2ItemModel item : Rs2Inventory.all()) {
+            String name = item.getName();
+            if (name == null || !DOSES.matcher(name).find()) {
+                continue;
+            }
+            for (String base : names) {
+                if (name.toLowerCase().startsWith(base.toLowerCase() + "(")) {
+                    return item;
+                }
+            }
+        }
+        return null;
+    }
+
+    private boolean enterLair() {
         log.info("[araxxor] walking to the lair tunnel");
         Rs2Walker.walkTo(AraxxorConstants.LAIR_TUNNEL_SPOT, 2);
         if (!sleepUntil(() -> near(AraxxorConstants.LAIR_TUNNEL_SPOT, 5), WALK_TIMEOUT_MS)) {
@@ -337,8 +470,8 @@ public class TripAction implements AraxxorAction {
                     Rs2Dialogue.clickContinue();
                 }
             }
-            if (waitFor(TripAction::inInstance, TUNNEL_TIMEOUT_MS)) {
-                runIntoArena(ctx);
+            if (waitFor(AraxxorTrip::inInstance, TUNNEL_TIMEOUT_MS)) {
+                runIntoArena();
                 if (!waitFor(this::inLair, TUNNEL_TIMEOUT_MS)) {
                     log.warn("[araxxor] in the lair instance but Araxxor didn't show up");
                 }
@@ -351,9 +484,9 @@ public class TripAction implements AraxxorAction {
 
     /**
      * Just through the tunnel: a dialog shows and Araxxor spawns a few seconds later. Run west into the arena
-     * right away (the walk click also closes the dialog); the potions get drunk by SustainAction meanwhile.
+     * right away (the walk click also closes the dialog); the fight loop drinks the potions meanwhile.
      */
-    private void runIntoArena(AraxxorContext ctx) {
+    private void runIntoArena() {
         sleep(600, 900); // let the scene settle after the load
         SceneTile me = AraxxorHelpers.playerTile();
         if (me == null) {

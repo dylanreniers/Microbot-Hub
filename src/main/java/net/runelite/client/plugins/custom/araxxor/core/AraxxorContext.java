@@ -1,4 +1,4 @@
-package net.runelite.client.plugins.custom.araxxor.actions;
+package net.runelite.client.plugins.custom.araxxor.core;
 
 import lombok.Getter;
 import lombok.Setter;
@@ -14,7 +14,7 @@ import java.util.concurrent.ConcurrentLinkedQueue;
 
 /**
  * Durable state of the Araxxor loop, shared across ticks. The plugin's {@code @Subscribe} handlers (client
- * thread) write the boss / araxyte / acid / cleave state; the action pipeline (script thread) reads it.
+ * thread) write the boss / araxyte / acid / cleave state; the script's loop (script thread) reads it.
  * Fields touched from both threads are {@code volatile} or concurrent.
  */
 @Getter
@@ -58,6 +58,14 @@ public class AraxxorContext {
     private final Map<NPC, Integer> minionMovedTick = new ConcurrentHashMap<>();
     /** The ruptura we already ran back from (attacking waits until it's gone). */
     private volatile NPC rupturaRanFrom;
+    /** Unhatched eggs: tile -> egg id. */
+    private final Map<SceneTile, Integer> eggs = new ConcurrentHashMap<>();
+    /** Every egg / hatch tile seen in this lair: the ring the eggs hatch round, clockwise. */
+    private final Set<SceneTile> eggRing = ConcurrentHashMap.newKeySet();
+    /** Where the last araxyte hatched; null before the first hatch of a kill. */
+    private volatile SceneTile lastHatchTile;
+    /** Id of this kill's first araxyte (acidic first = an Acid Ball fight); null before the first hatch. */
+    private volatile Integer firstHatchId;
 
     // --- Acid ---
     private final Set<SceneTile> acidPools = ConcurrentHashMap.newKeySet();
@@ -89,7 +97,6 @@ public class AraxxorContext {
     private volatile int thrallUntilTick = -1;
 
     // --- Sustain / clicks ---
-    private volatile int lastSustainTick = -100;
     /** Chat warned the anti-venom is wearing off: drink a dose on the next sustain pass. */
     private volatile boolean venomRefreshPending;
     /** Tick of the last movement click; attack waits a tick after a dodge so it doesn't cancel the walk. */
@@ -98,11 +105,11 @@ public class AraxxorContext {
     private volatile int lastAttackTick = -100;
     /** No attack click before this tick (after the drip step-back he must walk onto the pools first). */
     private volatile int holdAttackUntilTick = -100;
+    /** Tick our last weapon-swing animation started (enrage: back under once the attack is out). */
+    private volatile int playerSwingTick = -100;
 
-    /** Tick-stamped events from the client-thread handlers, logged off-thread by DiagnosticsAction. */
+    /** Tick-stamped events from the client-thread handlers, logged off-thread by the script. */
     private final Queue<String> eventLog = new ConcurrentLinkedQueue<>();
-
-    private int lastClickTick = -1;
 
     public boolean isFightActive() {
         return boss != null;
@@ -134,6 +141,21 @@ public class AraxxorContext {
         return danger;
     }
 
+    /** The middle of the egg ring (its bounding box), or null until enough of it is known. */
+    public SceneTile eggRingMiddle() {
+        if (eggRing.size() < 3) {
+            return null;
+        }
+        int minX = Integer.MAX_VALUE, maxX = Integer.MIN_VALUE, minY = Integer.MAX_VALUE, maxY = Integer.MIN_VALUE;
+        for (SceneTile tile : eggRing) {
+            minX = Math.min(minX, tile.getX());
+            maxX = Math.max(maxX, tile.getX());
+            minY = Math.min(minY, tile.getY());
+            maxY = Math.max(maxY, tile.getY());
+        }
+        return new SceneTile((minX + maxX) / 2, (minY + maxY) / 2);
+    }
+
     /** True once the araxyte hasn't moved for {@code ticks} ticks (it reached the spot it attacks from). */
     public boolean minionStopped(NPC npc, int tick, int ticks) {
         Integer moved = npc == null ? null : minionMovedTick.get(npc);
@@ -142,20 +164,6 @@ public class AraxxorContext {
 
     public boolean isAcidBallActive(int tick) {
         return tick <= acidBallUntilTick;
-    }
-
-    /** Claims this tick's single click slot; false if something already clicked this tick. */
-    public synchronized boolean claimClick(int tick) {
-        if (lastClickTick == tick) {
-            return false;
-        }
-        lastClickTick = tick;
-        return true;
-    }
-
-    /** Records a click that must happen regardless (protection prayer). */
-    public synchronized void markClick(int tick) {
-        lastClickTick = tick;
     }
 
     /** Clears everything tied to one Araxxor fight. Pools stay: they outlive the kill in the same lair. */
@@ -170,6 +178,9 @@ public class AraxxorContext {
         acidic = null;
         ruptura = null;
         rupturaRanFrom = null;
+        lastHatchTile = null;
+        firstHatchId = null;
+        playerSwingTick = -100;
         minionTiles.clear();
         minionMovedTick.clear();
         acidDripUntilTick = -1;
@@ -184,6 +195,8 @@ public class AraxxorContext {
     public void clearArena() {
         acidPools.clear();
         splatterTiles.clear();
+        eggs.clear();
+        eggRing.clear();
     }
 
     public void reset() {
@@ -192,13 +205,9 @@ public class AraxxorContext {
         phase = Phase.STARTING;
         kills = 0;
         directToLair = false;
-        lastSustainTick = -100;
         venomRefreshPending = false;
         lastMoveTick = -100;
         lastAttackTick = -100;
         holdAttackUntilTick = -100;
-        synchronized (this) {
-            lastClickTick = -1;
-        }
     }
 }

@@ -1,4 +1,4 @@
-package net.runelite.client.plugins.custom.araxxor.actions;
+package net.runelite.client.plugins.custom.araxxor.core;
 
 import net.runelite.api.coords.LocalPoint;
 

@@ -1,6 +1,10 @@
 package net.runelite.client.plugins.custom.araxxor.constants;
 
 import net.runelite.api.coords.WorldPoint;
+import net.runelite.api.gameval.InventoryID;
+import net.runelite.api.gameval.ItemID;
+
+import java.util.Set;
 
 /**
  * Araxxor ids and timings, taken from the recorder logs + screen recordings of 2026-11-27 (two Acid Drip
@@ -41,8 +45,8 @@ public final class AraxxorConstants {
     public static final String CLEAVE_SHOUT = "Skree!";
     /** The cleave's damage (and its 1x3 acid pools) lands this many ticks after the shout. */
     public static final int CLEAVE_LAND_TICKS = 2;
-    /** Enrage starts at 25% HP. */
-    public static final int ENRAGE_HP = 255;
+    /** Our animations that are NOT a weapon swing: eat/drink, default block, bludgeon block (2026-12-08 log). */
+    public static final Set<Integer> PLAYER_NON_ATTACK_ANIMS = Set.of(829, 424, 1156, 1666);
 
     // ---- Acid ----
     /** Acid pool game object, left by every special, the cleave and the acidic's death splatter. */
@@ -77,9 +81,11 @@ public final class AraxxorConstants {
     public static final int RUPTURA_DANGER_DISTANCE = 4;
     /** Where to step to: at least this far from the ruptura. */
     public static final int RUPTURA_SAFE_DISTANCE = 5;
-    /** Lure (user's method): run along the side once the ruptura is this close. The user does it at 1 tile;
-     *  the bot sees the state a tick late and the ruptura blows the tick it arrives (49 hit at 1), so 2. */
-    public static final int RUPTURA_LURE_RUN_DISTANCE = 2;
+    /** Lure (user's method): run back once the ruptura is this close. It starts exploding the tick it steps
+     *  to 2 tiles from us and the damage lands the next tick (recorder 2026-12-06: T104 at 3, T105 at 2 +
+     *  anim 11504, T106 hit 49). Clicking at 2 is a tick late (49, or 7 when one tile got away); clicking
+     *  at 3 moves us 2 tiles on the same tick it steps in and sets itself off, so the blast misses. */
+    public static final int RUPTURA_LURE_RUN_DISTANCE = 3;
     /** How far to run along the side when it's that close. */
     public static final int RUPTURA_LURE_RUN_TILES = 3;
 
@@ -94,7 +100,7 @@ public final class AraxxorConstants {
     public static final String MEDALLION_VER_SINHAZA = "Ver Sinhaza";
     /** Cave entrance north-east of Darkmeyer ("Enter"). */
     public static final int CAVE_ENTRANCE_ID = 42594;
-    public static final WorldPoint CAVE_ENTRANCE = new WorldPoint(3658, 3409, 0);
+    public static final WorldPoint CAVE_ENTRANCE = new WorldPoint(3658, 3405, 0);
     /** Inside the cave, next to the web tunnel into the lair ("Squeeze-through"). */
     public static final int LAIR_TUNNEL_ID = 54161;
     public static final WorldPoint LAIR_TUNNEL_SPOT = new WorldPoint(3658, 9815, 0);
@@ -115,6 +121,10 @@ public final class AraxxorConstants {
     // ---- Sustain ----
     public static final int SUSTAIN_COOLDOWN_TICKS = 3;
     public static final String VENOM_WEARING_OFF = "venom resistance is about to wear off";
+    /** Chugging barrel (Mixology prepot device): "Drink" takes a dose of every potion loaded into it. */
+    public static final int CHUGGING_BARREL_ID = ItemID.MM_PREPOT_DEVICE;
+    /** The barrel's contents; null when the server hasn't sent it, empty when the barrel ran dry. */
+    public static final int CHUGGING_BARREL_INV = InventoryID.PREPOT_DEVICE_INV;
 
     // ---- Misc ----
     /** Ticks to wait for a clicked prayer to show as active before clicking it again. */
