@@ -64,7 +64,7 @@ import java.util.Set;
 @UnderDevelopment
 public class AraxxorPlugin extends Plugin {
 
-    public static final String version = "1.3.0";
+    public static final String version = "1.4.3";
 
     @Inject
     private Client client;
@@ -247,6 +247,10 @@ public class AraxxorPlugin extends Plugin {
                     break;
                 case AraxxorConstants.ANIM_CLEAVE:
                     onCleave();
+                    break;
+                case AraxxorConstants.ANIM_DEATH:
+                    ctx.setDying(true);
+                    record("araxxor dying");
                     break;
                 default:
                     break;

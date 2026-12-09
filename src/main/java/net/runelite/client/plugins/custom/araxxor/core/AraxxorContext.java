@@ -43,6 +43,8 @@ public class AraxxorContext {
     private volatile SceneTile bossCentre;
     private volatile int bossHp = -1;
     private volatile boolean enraged;
+    /** His death animation started: the kill is done, nothing more to do in the fight. */
+    private volatile boolean dying;
     /** True while the client thread sees us interacting with Araxxor. */
     private volatile boolean engaged;
     /** The corpse appeared: the kill is done. */
@@ -172,6 +174,7 @@ public class AraxxorContext {
         bossCentre = null;
         bossHp = -1;
         enraged = false;
+        dying = false;
         engaged = false;
         corpsePresent = false;
         mirrorback = null;

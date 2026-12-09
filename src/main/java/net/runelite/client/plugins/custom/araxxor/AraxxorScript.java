@@ -6,6 +6,7 @@ import net.runelite.client.plugins.custom.araxxor.core.AraxxorContext;
 import net.runelite.client.plugins.custom.araxxor.core.AraxxorHelpers;
 import net.runelite.client.plugins.microbot.Microbot;
 import net.runelite.client.plugins.microbot.inventorysetups.InventorySetup;
+import net.runelite.client.plugins.microbot.util.input.InputArbiter;
 import net.runelite.client.plugins.microbot.util.Rs2InventorySetup;
 import net.runelite.client.plugins.microbot.util.prayer.Rs2Prayer;
 import net.runelite.client.plugins.util.AbstractScript;
@@ -28,6 +29,10 @@ import javax.inject.Inject;
 public class AraxxorScript extends AbstractScript {
 
     private static final int LOOP_MS = 50;
+    /** A gap this long between passes in the fight means Microbot held the script back. */
+    private static final long PAUSE_LOG_MS = 1000;
+    /** One pass taking this long means a click inside it blocked (a game tick is 600 ms). */
+    private static final long SLOW_PASS_LOG_MS = 400;
 
     @Inject
     private AraxxorConfig config;
@@ -42,6 +47,7 @@ public class AraxxorScript extends AbstractScript {
     private volatile boolean stopping;
     /** Microbot's auto-run setting before we started (restored on shutdown). */
     private boolean autoRunBefore;
+    private long lastPassEndMs;
 
     @Override
     public void initialize() {
@@ -58,6 +64,16 @@ public class AraxxorScript extends AbstractScript {
         if (stopping) {
             return;
         }
+        long start = System.currentTimeMillis();
+        logGap(start);
+        try {
+            pass();
+        } finally {
+            logSlowPass(start);
+        }
+    }
+
+    private void pass() {
         logEvents();
         // In the fight run is ours: auto-run (Script.run()) turned it back on 2-3 ticks after every Acid Drip
         // run-off, so the drip line was run at 2 pools a tick (2026-12-08 21:38 recorder, VARP 173).
@@ -81,6 +97,29 @@ public class AraxxorScript extends AbstractScript {
                 break;
             default:
                 break;
+        }
+    }
+
+    /**
+     * Two kinds of freeze, told apart in the log: Microbot not running us at all (it skips passes for ~1.8s
+     * after real mouse/keyboard input, InputArbiter) vs. a pass of ours blocking (a natural-mouse click
+     * through Rs2Inventory/Rs2Npc moves the cursor before it clicks). 2026-12-09 fights froze 1-4s at a time.
+     */
+    private void logGap(long start) {
+        long gap = start - lastPassEndMs;
+        if (lastPassEndMs > 0 && gap >= PAUSE_LOG_MS && gap < 60_000 && context.getPhase() == AraxxorContext.Phase.FIGHT) {
+            long sinceInput = InputArbiter.millisSinceRealActivity();
+            log.warn("[araxxor] script not run for {} ms{}", gap, sinceInput >= 0 && sinceInput < gap + 2000
+                    ? " — mouse/keyboard input " + sinceInput + " ms ago (Microbot pauses scripts while you use the client)"
+                    : "");
+        }
+    }
+
+    private void logSlowPass(long start) {
+        long now = System.currentTimeMillis();
+        lastPassEndMs = now;
+        if (now - start >= SLOW_PASS_LOG_MS && context.getPhase() == AraxxorContext.Phase.FIGHT) {
+            log.warn("[araxxor] pass took {} ms (the action logged just before blocked)", now - start);
         }
     }
 

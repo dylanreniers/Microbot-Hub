@@ -158,9 +158,18 @@ public interface AraxxorConfig extends Config {
         return 55;
     }
 
+    @Range(min = 10, max = 90)
+    @ConfigItem(keyName = "enrageEatAtPercent", name = "Enraged: eat at HP %",
+            description = "While enraged, eat below this HP percentage instead. Every bite there costs one "
+                    + "step-under attack (food delays the next swing), so keep it lower than the normal one",
+            section = sustainSection, position = 1)
+    default int enrageEatAtPercent() {
+        return 40;
+    }
+
     @Range(min = 5, max = 90)
     @ConfigItem(keyName = "drinkPrayerAt", name = "Drink prayer at", description = "Drink a prayer potion at or below these prayer points",
-            section = sustainSection, position = 1)
+            section = sustainSection, position = 2)
     default int drinkPrayerAt() {
         return 25;
     }
@@ -169,7 +178,7 @@ public interface AraxxorConfig extends Config {
     @ConfigItem(keyName = "repotBoostBelow", name = "Re-pot boost below +",
             description = "Re-drink combat potions when the Attack, Strength or Defence boost drops below this "
                     + "(super combat, or super attack/strength/defence separately; 0 = never)",
-            section = sustainSection, position = 2)
+            section = sustainSection, position = 3)
     default int repotBoostBelow() {
         return 5;
     }

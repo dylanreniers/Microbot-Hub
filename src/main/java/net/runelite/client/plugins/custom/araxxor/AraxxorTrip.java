@@ -57,6 +57,10 @@ public class AraxxorTrip {
     private static final int TELEPORT_ATTEMPTS = 3;
     private static final int TELEPORT_WAIT_MS = 5_000;
     private static final int TUNNEL_ATTEMPTS = 3;
+    /** Click the lair tunnel directly when it's within this many tiles (from the cave entrance it is). */
+    private static final int TUNNEL_SEARCH_DISTANCE = 30;
+    /** Walk to a tunnel clicked from up to {@value #TUNNEL_SEARCH_DISTANCE} tiles away, then the crawl. */
+    private static final int TUNNEL_WALK_TIMEOUT_MS = 20_000;
     /** On entering the lair, run this many tiles west into the arena (Araxxor spawns west of the entry). */
     private static final int ARENA_RUN_TILES = 6;
     private static final int TUNNEL_TIMEOUT_MS = 10_000;
@@ -447,22 +451,29 @@ public class AraxxorTrip {
     }
 
     private boolean enterLair() {
-        log.info("[araxxor] walking to the lair tunnel");
-        Rs2Walker.walkTo(AraxxorConstants.LAIR_TUNNEL_SPOT, 2);
-        if (!sleepUntil(() -> near(AraxxorConstants.LAIR_TUNNEL_SPOT, 5), WALK_TIMEOUT_MS)) {
-            log.warn("[araxxor] didn't reach the lair tunnel");
-            return false;
+        // The tunnel is clickable straight from the cave entrance: the game walks us there (user, 2026-12-08).
+        // Only walk first when it isn't within reach.
+        boolean inReach = Microbot.getRs2TileObjectCache().query().withId(AraxxorConstants.LAIR_TUNNEL_ID)
+                .nearestOnClientThread(TUNNEL_SEARCH_DISTANCE) != null;
+        if (!inReach) {
+            log.info("[araxxor] walking to the lair tunnel");
+            Rs2Walker.walkTo(AraxxorConstants.LAIR_TUNNEL_SPOT, 2);
+            if (!sleepUntil(() -> near(AraxxorConstants.LAIR_TUNNEL_SPOT, 5), WALK_TIMEOUT_MS)) {
+                log.warn("[araxxor] didn't reach the lair tunnel");
+                return false;
+            }
         }
         for (int attempt = 1; attempt <= TUNNEL_ATTEMPTS; attempt++) {
-            // A click sent right as the walker's last walk click lands gets dropped (the first plugin run clicked
-            // within a second of arriving and never moved): settle first.
+            // A click sent right as a walk click lands gets dropped (the first plugin run clicked within a second
+            // of arriving and never moved): settle first.
             sleepUntil(() -> !Rs2Player.isMoving(), 3_000);
             sleep(600, 900);
             boolean clicked = clickObject(AraxxorConstants.LAIR_TUNNEL_ID, "Squeeze-through");
             log.info("[araxxor] squeeze through the web tunnel (attempt {}) -> {}", attempt, clicked);
             // The first time the game asked something before the crawl (an option dialog, then a message box).
+            // Clicked from up to TUNNEL_SEARCH_DISTANCE away: allow for the walk there.
             if (sleepUntil(() -> Rs2Dialogue.hasSelectAnOption() || Rs2Dialogue.hasContinue()
-                    || Rs2Player.isAnimating(), 4_000)) {
+                    || Rs2Player.isAnimating() || inInstance(), TUNNEL_WALK_TIMEOUT_MS)) {
                 if (Rs2Dialogue.hasSelectAnOption()) {
                     log.info("[araxxor] tunnel asked a question — choosing 'Yes'");
                     Rs2Dialogue.clickOption("Yes");

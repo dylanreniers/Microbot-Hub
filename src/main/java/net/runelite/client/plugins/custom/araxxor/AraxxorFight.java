@@ -45,7 +45,7 @@ import java.util.function.Supplier;
  *   <li>ruptura: stand on our side, run back when it touches us</li>
  *   <li>eat / prayer potion at the configured thresholds</li>
  *   <li>araxytes: range switch + shoot the mirrorback / acidic once in range</li>
- *   <li>thrall: one up from his spawn on, re-summoned all fight (enraged: only while waiting under him)</li>
+ *   <li>thrall: one up from his spawn on, re-summoned until the enrage (a cast there costs a cycle)</li>
  *   <li>between araxytes: move to his side nearest the next mirrorback / acidic (egg); in an Acid Ball fight
  *       instead hold tile 3 or 5 of his south side so the ball always rolls down the same line</li>
  *   <li><b>attack Araxxor whenever we're not attacking him</b> — after a dodge, eat, switch, anything</li>
@@ -87,6 +87,11 @@ public class AraxxorFight {
     private static final int ENRAGE_DEPTH = 2;
     /** Enrage: no swing seen this many ticks after the attack click -> go back under anyway. */
     private static final int ENRAGE_SWING_TIMEOUT_TICKS = 2;
+    /**
+     * After an attack / gear / dodge click, the game reports it a tick later (interacting, inventory, tile):
+     * don't send the same click again within this many ticks (every click went out twice, 2026-12-08 22:46).
+     */
+    private static final int CLICK_PENDING_TICKS = 1;
     /**
      * Enrage: attack this many ticks after we SEE the "Skree!" (we see it a tick late). 1 (v1.1.1) kept us
      * under him too long: the swing and the walk back under slid into the next shout, so most cleaves caught
@@ -180,6 +185,16 @@ public class AraxxorFight {
     private int shoutSeenTick = -100;
     /** Tick we clicked attack on a "Skree!"; -1 once we're heading back under. */
     private int enrageAttackTick = -1;
+    /** Ate on the swing tick: walk back under on the next one. */
+    private boolean enrageUnderNext;
+    // pending clicks
+    private int lastSwitchTick = -100;
+    private int lastMinionAttackTick = -100;
+    private int lastBallDodgeTick = -100;
+    // standing still: our tile and the tick it last changed (Rs2Player.isMoving() is a pose check that turning
+    // in place also trips, and it kept us on pools: 2026-12-09 T6536-6543 on (44,41) with no step)
+    private SceneTile lastSeenTile;
+    private int stillSinceTick = -100;
 
     public AraxxorFight(AraxxorContext ctx, AraxxorConfig config) {
         this.ctx = ctx;
@@ -197,10 +212,12 @@ public class AraxxorFight {
         dripLineEnd = null;
         dripFallback = false;
         rupturaLockedFor = null;
+        lastSeenTile = null;
         enrageStartTick = -1;
         cycleShout = -100;
         shoutSeenTick = -100;
         enrageAttackTick = -1;
+        enrageUnderNext = false;
         lastRepositionTick = -100;
         homeSide = -1;
         prayerPending = null;
@@ -238,6 +255,13 @@ public class AraxxorFight {
         if (player == null || centre == null) {
             return null;
         }
+        if (!player.equals(lastSeenTile)) {
+            lastSeenTile = player;
+            stillSinceTick = tick;
+        }
+        if (ctx.isDying()) {
+            return HOLD; // death animation: no prayer flicks / potions, wait for the corpse
+        }
         if (shouldEscape()) {
             log.warn("[araxxor] {}% HP and out of food — escaping", (int) Rs2Player.getHealthPercentage());
             ctx.setPhase(AraxxorContext.Phase.TRAVEL);
@@ -248,7 +272,7 @@ public class AraxxorFight {
         if (r == null) {
             r = prayers(tick);
         }
-        if (r == null && !ctx.isEnraged() && dripLineEnd == null && onAcid(tick, player) && !Rs2Player.isMoving()) {
+        if (r == null && !ctx.isEnraged() && dripLineEnd == null && onAcid(tick, player) && standingStill(tick)) {
             // A safe tile before food, always: eating on a pool just feeds the pool (2026-12-08: out of food).
             r = stepToSafeTile("standing on acid", player, centre);
         }
@@ -351,8 +375,12 @@ public class AraxxorFight {
             return stepAwayFromRuptura(player, rupturaTile, centre, player.distanceTo(rupturaTile));
         }
         if (AraxxorHelpers.needsSwitch(ctx.getMeleeSetup())) {
+            if (tick - lastSwitchTick <= CLICK_PENDING_TICKS) {
+                return HOLD;
+            }
             log.info("[araxxor] enrage: melee gear back on");
             AraxxorHelpers.switchTo(ctx.getMeleeSetup());
+            lastSwitchTick = tick;
             return CLICKED;
         }
         int shout = ctx.getCleaveTick();
@@ -373,25 +401,38 @@ public class AraxxorFight {
             log.info("[araxxor] enrage: Skree! (+{}) — attack from {} -> {}", tick - shout, player, attacked);
             return CLICKED;
         }
-        boolean backUnder = false;
+        boolean backUnder = enrageUnderNext;
+        enrageUnderNext = false;
         if (enrageAttackTick >= 0) {
-            boolean swung = ctx.getPlayerSwingTick() > enrageAttackTick;
+            // The swing can start on the click tick itself (from melee range): 4 of 8 cycles at 22:48 were
+            // logged "no swing seen" and waited out the timeout because only later ticks counted.
+            boolean swung = ctx.getPlayerSwingTick() >= enrageAttackTick;
             if (!swung && tick - enrageAttackTick < ENRAGE_SWING_TIMEOUT_TICKS) {
                 return HOLD; // stepping out to hit him
             }
             log.info("[araxxor] enrage: {} — back under", swung ? "swing is out" : "no swing seen");
             enrageAttackTick = -1;
             backUnder = true;
+            // Food delays the next attack and every bite costs a step-under hit, even right after a swing
+            // (22:56 T206 swing, T208 eat -> T210 no swing): eat only below the lower enrage threshold, on the
+            // swing tick (eaten while waiting under him it also cost the cycle, 22:49 T196).
+            if (swung && Rs2Player.getHealthPercentage() <= config.enrageEatAtPercent() && hasFood()) {
+                enrageUnderNext = true;
+                return eat(tick, "enrage: eat on the swing");
+            }
         }
         if (tick - Math.max(cycleShout, enrageStartTick) > ENRAGE_NO_SHOUT_TICKS) {
             return null; // no shout coming: the normal list keeps us attacking
         }
         Set<SceneTile> danger = ctx.dangerTiles(tick, AraxxorConstants.CLEAVE_LAND_TICKS);
-        if (AraxxorHelpers.distanceToBoss(player, centre) == 0 && !danger.contains(player)) {
-            Result r = sustain(tick);
-            if (r == null) {
-                r = thrall(tick); // the free ticks under him, never the shout's attack tick
-            }
+        // Re-checked every tick against his CURRENT centre: he steps a tile on most Skrees (22:56: (42,54) ->
+        // (41,50)), and a pair picked before the step can land the next attack on a pool (T217-225: stuck on
+        // pooled (45,49), ~40 damage).
+        if (!backUnder && AraxxorHelpers.distanceToBoss(player, centre) == 0 && !danger.contains(player)
+                && landingClean(player, centre, danger)) {
+            // No food (delays the Skree attack) and no thrall (the cast stalls a tick: 22:56 T193-198 lost a
+            // cycle); a prayer dose is free.
+            Result r = prayerPotion(tick);
             return r != null ? r : HOLD; // under him: wait for the shout
         }
         if (!backUnder && Rs2Player.isMoving() && tick - ctx.getLastMoveTick() <= 2) {
@@ -420,18 +461,39 @@ public class AraxxorFight {
         Predicate<SceneTile> ok = tile -> AraxxorHelpers.distanceToBoss(tile, centre) == 0
                 && depth(tile, centre) <= maxDepth && landingClean(tile, centre, danger);
         SceneTile near = AraxxorHelpers.findTile(player, SEARCH_RADIUS, avoid, ok,
-                Comparator.<SceneTile>comparingInt(tile -> -depth(tile, centre)).thenComparingInt(player::distanceTo));
+                Comparator.<SceneTile>comparingInt(tile -> poolsOnPath(player, tile, danger))
+                        .thenComparingInt(tile -> -depth(tile, centre))
+                        .thenComparingInt(player::distanceTo));
         if (near != null) {
             return near;
         }
         SceneTile other = AraxxorHelpers.findTile(centre, AraxxorConstants.ARAXXOR_HALF_SIZE, avoid, ok,
-                Comparator.<SceneTile>comparingInt(tile -> -landingSpace(tile, centre, danger))
+                Comparator.<SceneTile>comparingInt(tile -> poolsOnPath(player, tile, danger))
+                        .thenComparingInt(tile -> -landingSpace(tile, centre, danger))
                         .thenComparingInt(tile -> -depth(tile, centre))
                         .thenComparingInt(player::distanceTo));
         if (other != null) {
             log.info("[araxxor] enrage: no clean under/landing pair near {} — switching side to {}", player, other);
         }
         return other;
+    }
+
+    /**
+     * Pools on the way from {@code from} to {@code to} (destination excluded), along the game's path shape:
+     * diagonal until lined up, then straight. Walking back under through a pool cost 5 (22:56 T192).
+     */
+    private static int poolsOnPath(SceneTile from, SceneTile to, Set<SceneTile> danger) {
+        int x = from.getX();
+        int y = from.getY();
+        int pools = 0;
+        while (x != to.getX() || y != to.getY()) {
+            x += Integer.signum(to.getX() - x);
+            y += Integer.signum(to.getY() - y);
+            if ((x != to.getX() || y != to.getY()) && danger.contains(new SceneTile(x, y))) {
+                pools++;
+            }
+        }
+        return pools;
     }
 
     /** The melee tile(s) the attack walks us to from under him: straight out of his nearest edge (both on a tie). */
@@ -492,11 +554,15 @@ public class AraxxorFight {
     /**
      * Acid Ball: leave its 3-wide strip. Acid Drip (the user's method): run off when he casts it, one click
      * to WALK a straight line of {@value #DRIP_LINE_LENGTH} tiles (1 tile and 1 pool a tick — running drops 2),
-     * then step 1 tile back out so he follows onto the pooled line. Otherwise: never stand on acid / a
+     * then attack from its end. Otherwise: never stand on acid / a
      * splatter warning.
      */
     private Result dodge(int tick, SceneTile player, SceneTile centre) {
         if (ctx.isAcidBallActive(tick) && ctx.getAcidBallTiles().contains(player)) {
+            if (tick - lastBallDodgeTick <= CLICK_PENDING_TICKS) {
+                return HOLD; // the dodge step is still landing
+            }
+            lastBallDodgeTick = tick;
             return dodgeAcidBall(player, centre);
         }
         int cast = ctx.getAcidDripCastTick();
@@ -591,42 +657,43 @@ public class AraxxorFight {
         return CLICKED;
     }
 
-    /** Walking the line: nothing may cancel it. Once we stop, one step back out; no tile-by-tile clicking. */
+    /**
+     * Walking the line: nothing may cancel it. At its end (or stopped short) we attack straight away — no step
+     * back out (user, 2026-12-09: it stood, then stepped a tile off a safe tile instead of attacking). Only
+     * while it still drips do we keep stepping to fresh tiles (standing at the line's end put 5-9 ticks of
+     * pool damage on us: 2026-12-09 T6494-6498, T6535-6543).
+     */
     private Result walkDripLine(int tick, SceneTile player, SceneTile centre, boolean dripping) {
         if (dripFallback) {
             if (dripping) {
-                return stepToSafeTile("acid drip", player, centre); // no line fitted: a fresh tile every tick
+                return standingStill(tick) ? stepToSafeTile("acid drip", player, centre) : HOLD; // a fresh tile each step
             }
             if (tick - ctx.getAcidDripCastTick() <= DRIP_PREP_TICKS) {
                 return HOLD; // not landed yet
             }
-            dripLineEnd = null;
-            dripFallback = false;
-            return null;
+            return endDrip(tick, player, centre);
         }
-        if (Rs2Player.isMoving() || tick - ctx.getLastMoveTick() <= 1) {
+        boolean arrived = player.equals(dripLineEnd) && tick - ctx.getLastMoveTick() >= 1;
+        if (!arrived && !standingStill(tick)) {
             return HOLD; // walking the line (or the click hasn't moved us yet)
         }
-        return dripStepBack(tick, player, centre);
+        if (dripping) {
+            return stepToSafeTile("acid drip still on us", player, centre);
+        }
+        log.info("[araxxor] acid drip line done at {}", player);
+        return endDrip(tick, player, centre);
     }
 
-    /** Line walked: one tile straight out from him so he follows onto the pooled line. */
-    private Result dripStepBack(int tick, SceneTile player, SceneTile centre) {
+    /** Drip over: leave the pool we may be standing on right away, then the normal list takes over. */
+    private Result endDrip(int tick, SceneTile player, SceneTile centre) {
         dripLineEnd = null;
-        int half = AraxxorConstants.ARAXXOR_HALF_SIZE;
-        int outX = Math.abs(player.getX() - centre.getX()) > half ? Integer.signum(player.getX() - centre.getX()) : 0;
-        int outY = Math.abs(player.getY() - centre.getY()) > half ? Integer.signum(player.getY() - centre.getY()) : 0;
-        SceneTile back = player.offset(outX, outY);
-        Set<SceneTile> danger = ctx.dangerTiles(tick, AraxxorConstants.CLEAVE_LAND_TICKS);
-        if ((outX == 0 && outY == 0) || danger.contains(back) || !AraxxorHelpers.walkable(back)) {
-            log.info("[araxxor] acid drip line done at {} — can't step back out", player);
-            return null; // standing on acid is handled by the generic rule
-        }
-        log.info("[araxxor] acid drip line done — stepping back {} -> {} to drag Araxxor onto the pools", player, back);
-        AraxxorHelpers.walkTo(ctx, back);
-        // Let him walk onto the pooled line before re-attacking, or the attack walks us back onto it.
-        ctx.setHoldAttackUntilTick(tick + 2);
-        return CLICKED;
+        dripFallback = false;
+        return onAcid(tick, player) ? stepToSafeTile("acid drip over, on a pool", player, centre) : null;
+    }
+
+    /** Our tile hasn't changed since the last tick and no walk click is still on its way. */
+    private boolean standingStill(int tick) {
+        return tick - stillSinceTick >= 1 && tick - ctx.getLastMoveTick() >= 2;
     }
 
     /** Step at least {@value #ACID_BALL_SIDESTEP} tiles sideways off the ball's centre line. */
@@ -829,18 +896,25 @@ public class AraxxorFight {
         NPC target = araxyteTarget();
         Rs2InventorySetup wanted = target != null ? ctx.getRangeSetup() : ctx.getMeleeSetup();
         if (AraxxorHelpers.needsSwitch(wanted)) {
+            if (tick - lastSwitchTick <= CLICK_PENDING_TICKS) {
+                return HOLD; // the wield is still landing
+            }
             log.info("[araxxor] switching to the {} setup", target != null ? "range" : "melee");
             AraxxorHelpers.switchTo(wanted);
+            lastSwitchTick = tick;
             return CLICKED;
         }
         if (target == null) {
             return null;
         }
-        if (AraxxorHelpers.isInteractingWith(target)) {
+        if (AraxxorHelpers.isInteractingWith(target) || tick - lastMinionAttackTick <= CLICK_PENDING_TICKS) {
             return HOLD; // shooting it: don't attack Araxxor
         }
         int id = target == ctx.getMirrorback() ? AraxxorConstants.MIRRORBACK_ID : AraxxorConstants.ACIDIC_ID;
         boolean attacked = AraxxorHelpers.attack(id);
+        if (attacked) {
+            lastMinionAttackTick = tick;
+        }
         log.info("[araxxor] attacking the {} -> {}", id == AraxxorConstants.MIRRORBACK_ID ? "mirrorback" : "acidic", attacked);
         return CLICKED;
     }
@@ -1073,7 +1147,8 @@ public class AraxxorFight {
      * it), the drip step-back letting him walk onto the pools, and standing on acid (handled above).
      */
     private Result attackBoss(int tick, NPC boss, SceneTile player) {
-        if (AraxxorHelpers.isInteractingWith(boss) || tick < ctx.getHoldAttackUntilTick()) {
+        if (AraxxorHelpers.isInteractingWith(boss) || tick < ctx.getHoldAttackUntilTick()
+                || tick - ctx.getLastAttackTick() <= CLICK_PENDING_TICKS) {
             return null;
         }
         if (Rs2Player.isMoving() && tick - ctx.getLastMoveTick() <= 1) {
@@ -1099,7 +1174,7 @@ public class AraxxorFight {
      * got stuck at 1 after teleporting out, so Rs2Thrall.isActive() can't be used).
      */
     private Result thrall(int tick) {
-        if (!config.summonThrall() || tick - lastThrallTick < THRALL_RETRY_TICKS
+        if (!config.summonThrall() || ctx.isEnraged() || tick - lastThrallTick < THRALL_RETRY_TICKS
                 || tick <= ctx.getThrallUntilTick()
                 || Microbot.getVarbitValue(VarbitID.ARCEUUS_RESURRECTION_COOLDOWN) != 0) {
             return null;
@@ -1134,6 +1209,14 @@ public class AraxxorFight {
         }
         if (Rs2Player.getHealthPercentage() <= config.eatAtPercent() && hasFood()) {
             return eat(tick, "eat");
+        }
+        return prayerPotion(tick);
+    }
+
+    /** Prayer potion at the configured threshold (potions don't delay attacks, unlike food). */
+    private Result prayerPotion(int tick) {
+        if (tick - lastSustainTick < SUSTAIN_COOLDOWN_TICKS) {
+            return null;
         }
         if (Rs2Player.getBoostedSkillLevel(Skill.PRAYER) <= config.drinkPrayerAt() && hasPotion(Rs2Potion.getPrayerPotionsVariants())) {
             lastSustainTick = tick;
