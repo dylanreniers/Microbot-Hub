@@ -10,6 +10,7 @@ import net.runelite.client.plugins.custom.araxxor.core.AraxxorContext;
 import net.runelite.client.plugins.custom.araxxor.core.AraxxorHelpers;
 import net.runelite.client.plugins.custom.araxxor.core.SceneTile;
 import net.runelite.client.plugins.microbot.Microbot;
+import net.runelite.client.plugins.microbot.globval.enums.InterfaceTab;
 import net.runelite.client.plugins.microbot.util.Rs2InventorySetup;
 import net.runelite.client.plugins.microbot.util.inventory.Rs2Inventory;
 import net.runelite.client.plugins.microbot.util.inventory.Rs2ItemModel;
@@ -19,6 +20,7 @@ import net.runelite.client.plugins.microbot.util.misc.Rs2Potion;
 import net.runelite.client.plugins.microbot.util.player.Rs2Player;
 import net.runelite.client.plugins.microbot.util.prayer.Rs2Prayer;
 import net.runelite.client.plugins.microbot.util.prayer.Rs2PrayerEnum;
+import net.runelite.client.plugins.microbot.util.tabs.Rs2Tab;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -77,7 +79,7 @@ public class AraxxorFight {
     /** Acid Ball side-step: at least this many tiles off our spot (the ball is 3 wide). */
     private static final int ACID_BALL_SIDESTEP = 2;
     /** Acid Drip line: WALK this many tiles in one click (user's method); shorter lines down to the minimum. */
-    private static final int DRIP_LINE_LENGTH = 6;
+    private static final int DRIP_LINE_LENGTH = 7;
     private static final int DRIP_LINE_MIN = 3;
     /** Window after the Acid Drip animation in which the drip is expected (it lands ~4 ticks after). */
     private static final int DRIP_PREP_TICKS = 6;
@@ -145,6 +147,8 @@ public class AraxxorFight {
     private int lastClickTick = -1;
     /** The boss the per-fight state below belongs to. */
     private NPC fightBoss;
+    /** Flagged after any action that interrupts combat (eating, drinking, gear switch, dodge) to re-engage immediately. */
+    private boolean needsReattack = true;
 
     // prayers
     private Rs2PrayerEnum prayerPending;
@@ -170,9 +174,7 @@ public class AraxxorFight {
     private boolean restoreRun;
     // ruptura
     private NPC rupturaLockedFor;
-    private boolean rupturaNorthSouth;
-    private int rupturaSignX;
-    private int rupturaSignY;
+    private int rupturaSpawnSide = -1;
     // araxyte side
     private int lastRepositionTick = -100;
     // acid ball home: side 0 = south, 1 = west, 2 = north, 3 = east; sign = which of tiles 3/5 (-1 / +1)
@@ -191,10 +193,12 @@ public class AraxxorFight {
     private int lastSwitchTick = -100;
     private int lastMinionAttackTick = -100;
     private int lastBallDodgeTick = -100;
-    // standing still: our tile and the tick it last changed (Rs2Player.isMoving() is a pose check that turning
-    // in place also trips, and it kept us on pools: 2026-12-09 T6536-6543 on (44,41) with no step)
     private SceneTile lastSeenTile;
     private int stillSinceTick = -100;
+    private boolean sideStepClockwise = true;
+    private int enrageWalkShout = -100;
+    private int enrageAttackShout = -100;
+    private SceneTile enrageTargetTile = null;
 
     public AraxxorFight(AraxxorContext ctx, AraxxorConfig config) {
         this.ctx = ctx;
@@ -212,6 +216,7 @@ public class AraxxorFight {
         dripLineEnd = null;
         dripFallback = false;
         rupturaLockedFor = null;
+        rupturaSpawnSide = -1;
         lastSeenTile = null;
         enrageStartTick = -1;
         cycleShout = -100;
@@ -221,6 +226,11 @@ public class AraxxorFight {
         lastRepositionTick = -100;
         homeSide = -1;
         prayerPending = null;
+        needsReattack = true;
+        sideStepClockwise = true;
+        enrageWalkShout = -100;
+        enrageAttackShout = -100;
+        enrageTargetTile = null;
     }
 
     /** One pass; at most one click per game tick. */
@@ -240,12 +250,42 @@ public class AraxxorFight {
         }
     }
 
-    /** In the lair without a live boss (respawn / just entered): pre-boost and thrall only. */
+    /** In the lair without a live boss (respawn / just entered): pre-boost, thrall, prayers, and position in melee range. */
     private Result waitForBoss(int tick) {
-        Result r = sustain(tick);
-        if (r == null) {
-            r = thrall(tick);
+        // 1. Prayers: Ensure Protect from Melee + Piety are ON before boss spawns!
+        Result r = prayers(tick);
+        if (r != null) {
+            return r;
         }
+
+        // 2. Thrall: Ensure Greater Ghost is ready before boss spawns!
+        r = thrall(tick);
+        if (r != null) {
+            return r;
+        }
+
+        // 3. Potions: Pre-pot combat potion (refresh if boost < 15) and anti-venom before boss spawns!
+        r = preCombatPotion(tick);
+        if (r != null) {
+            return r;
+        }
+
+        // 4. Positioning: Stand in melee range on Araxxor's spawn edge so he cannot ranged-attack on spawn!
+        SceneTile player = AraxxorHelpers.playerTile();
+        SceneTile spawnCentre = ctx.getBossCentre() != null ? ctx.getBossCentre()
+                : (ctx.eggRingMiddle() != null ? ctx.eggRingMiddle() : new SceneTile(42, 57));
+        if (player != null && !AraxxorHelpers.besideBoss(player, spawnCentre) && !Rs2Player.isMoving()) {
+            SceneTile spawnMeleeTile = spawnCentre.offset(AraxxorConstants.ARAXXOR_HALF_SIZE + 1, 0);
+            Set<SceneTile> danger = ctx.dangerTiles(tick, AraxxorConstants.CLEAVE_LAND_TICKS);
+            if (!danger.contains(spawnMeleeTile) && AraxxorHelpers.walkable(spawnMeleeTile)) {
+                log.info("[araxxor] pre-spawn: positioning at boss melee spawn tile {} -> {}", player, spawnMeleeTile);
+                AraxxorHelpers.walkTo(ctx, spawnMeleeTile);
+                needsReattack = true;
+                return CLICKED;
+            }
+        }
+
+        r = sustain(tick);
         return r != null ? r : potions(tick);
     }
 
@@ -272,15 +312,19 @@ public class AraxxorFight {
         if (r == null) {
             r = prayers(tick);
         }
-        if (r == null && !ctx.isEnraged() && dripLineEnd == null && onAcid(tick, player) && standingStill(tick)) {
+        // Enrage phase owns the fight completely below: cleaves happen every 4 ticks.
+        // It must never be hijacked by critical-HP eating on acid or minion range switching!
+        if (ctx.isEnraged()) {
+            return enrage(tick, boss, player, centre);
+        }
+
+        // --- Regular phase only below ---
+        if (r == null && dripLineEnd == null && isTileDangerous(player) && standingStill(tick)) {
             // A safe tile before food, always: eating on a pool just feeds the pool (2026-12-08: out of food).
-            r = stepToSafeTile("standing on acid", player, centre);
+            r = stepToSafeTile("standing on danger", player, centre);
         }
-        if (r == null && Rs2Player.getHealthPercentage() <= CRITICAL_HP_PERCENT && hasFood()) {
+        if (r == null && !isTileDangerous(player) && Rs2Player.getHealthPercentage() <= CRITICAL_HP_PERCENT && hasFood()) {
             r = eat(tick, "critical HP");
-        }
-        if (r == null && ctx.isEnraged()) {
-            r = enrage(tick, boss, player, centre);
         }
         if (r == null) {
             r = dodge(tick, player, centre);
@@ -289,10 +333,6 @@ public class AraxxorFight {
             r = ruptura(tick, player, centre);
         }
         if (r == HOLD) {
-            if (ctx.isEnraged()) {
-                return HOLD; // waiting for our swing: food would delay it (enrage eats only while under him)
-            }
-            // Walking a drip line / away from a ruptura: no click may cancel the walk, but eating doesn't.
             Result eat = sustain(tick);
             return eat != null ? eat : HOLD;
         }
@@ -349,18 +389,284 @@ public class AraxxorFight {
     }
 
     // =============================================================================================
-    // Enrage: step-under cycle
+    // Enrage
     // =============================================================================================
 
-    /**
-     * Step-under (the user's method, Desktop "Araxxor_step-under_cropped.mp4"): always wait
-     * {@value #ENRAGE_DEPTH} tiles under him; on every "Skree!" click him (we step out and swing, the cleave
-     * lands on him), and as soon as the swing is out walk back under. A 4-tick weapon then hits on every
-     * cleave (they're 4 ticks apart: 2026-12-08 T381/385/389/393). Shouts are seen a tick late, so the attack
-     * goes out the tick we see one. Shouts stop for a while -> he's fought normally (never idle). Ruptura
-     * close: step away. Araxytes are ignored while enraged; melee gear goes back on.
-     */
     private Result enrage(int tick, NPC boss, SceneTile player, SceneTile centre) {
+        if (config.fightMethod() == AraxxorConfig.FightMethod.SIDE_STEP) {
+            return sideStepEnrage(tick, boss, player, centre);
+        } else {
+            return stepUnderEnrage(tick, boss, player, centre);
+        }
+    }
+
+    /**
+     * Side-step / Circle around the boss (matching the recorded flawless kill):
+     * On each "Skree!" (cleave telegraphed):
+     *   1. Immediately click Walk 2-3 tiles forward along the perimeter in the clockwise circle (out of the cleave).
+     *   2. Attack Araxxor immediately once the dodge step lands.
+     * The cleave lands 2 ticks later on the vacated tile, dealing 0 damage while its acid pool drops behind us.
+     * Between cleaves, food/potions are used safely on clean tiles.
+     * Fully self-healing: if an earlier cleave caused a mistake or pool, the bot immediately dashes forward
+     * along the circle to clean ground on the very next shout, wiping the slate clean.
+     */
+    private Result sideStepEnrage(int tick, NPC boss, SceneTile player, SceneTile centre) {
+        if (enrageStartTick < 0) {
+            enrageStartTick = tick;
+            log.info("[araxxor] enrage started (side-step / circle mode)");
+            if (!Rs2Player.isRunEnabled()) {
+                Rs2Player.toggleRunEnergy(true);
+                return CLICKED;
+            }
+        }
+
+        // Ensure melee gear is equipped:
+        if (AraxxorHelpers.needsSwitch(ctx.getMeleeSetup())) {
+            if (tick - lastSwitchTick <= CLICK_PENDING_TICKS) {
+                return HOLD;
+            }
+            log.info("[araxxor] enrage: melee gear back on");
+            AraxxorHelpers.switchTo(ctx.getMeleeSetup());
+            lastSwitchTick = tick;
+            needsReattack = true;
+            return CLICKED;
+        }
+
+        int shout = ctx.getCleaveTick();
+
+        // SELF-HEALING: whenever a new cleave shout occurs, start a fresh dodge cycle!
+        if (shout > cycleShout) {
+            cycleShout = shout;
+            enrageTargetTile = null; // reset for fresh cleave
+        }
+
+        // Step 1: On "Skree!", immediately step 2-3 tiles along Araxxor's perimeter in the circle!
+        // This clears the 1x3 cleave line before it lands at shout + 2:
+        if (cycleShout > 0 && enrageWalkShout != cycleShout) {
+            SceneTile nextStep = getSafeCircleTile(player, centre);
+            if (nextStep != null && !nextStep.equals(player)) {
+                log.info("[araxxor] enrage circle: Skree! — side-stepping cleave {} -> {}", player, nextStep);
+                AraxxorHelpers.walkTo(ctx, nextStep);
+                enrageWalkShout = cycleShout;
+                enrageTargetTile = nextStep;
+                needsReattack = true;
+                return CLICKED;
+            } else {
+                SceneTile forced = nextCircleTile(player, centre, 2, true);
+                if (forced != null && !forced.equals(player)) {
+                    log.info("[araxxor] enrage circle: forced fallback step {} -> {}", player, forced);
+                    AraxxorHelpers.walkTo(ctx, forced);
+                    enrageWalkShout = cycleShout;
+                    enrageTargetTile = forced;
+                    needsReattack = true;
+                    return CLICKED;
+                }
+            }
+        }
+
+        // While moving to the dodge tile on the shout tick: let the walk step start.
+        // Attacking on the shout tick while still on the old tile would cancel the dodge walk!
+        if (enrageTargetTile != null && !player.equals(enrageTargetTile) && tick == enrageWalkShout) {
+            return HOLD;
+        }
+
+        // Step 2: Once the dodge step is out (tick > shout or player arrived at enrageTargetTile):
+        // Attack Araxxor immediately from the safe tile!
+        if (cycleShout > 0 && enrageAttackShout != cycleShout) {
+            boolean attacked = AraxxorHelpers.attack(boss);
+            if (attacked) {
+                ctx.setLastAttackTick(tick);
+                enrageAttackShout = cycleShout;
+                enrageTargetTile = null;
+                needsReattack = false;
+            }
+            log.info("[araxxor] enrage circle: attack Araxxor from {} -> {}", player, attacked);
+            return CLICKED;
+        }
+
+        // Re-attack Araxxor if needsReattack was flagged (e.g. after eating between cleaves):
+        if (needsReattack && !Rs2Player.isMoving() && AraxxorHelpers.besideBoss(player, centre)) {
+            boolean attacked = AraxxorHelpers.attack(boss);
+            if (attacked) {
+                ctx.setLastAttackTick(tick);
+                needsReattack = false;
+            }
+            log.info("[araxxor] enrage circle: re-attack Araxxor from {} -> {}", player, attacked);
+            return CLICKED;
+        }
+
+        // SELF-HEALING: if currently standing on danger or acid (e.g. from a past mistake),
+        // immediately dash forward along the circle to clean ground!
+        if (isTileDangerous(player)) {
+            SceneTile escapeTile = getSafeCircleTile(player, centre);
+            if (escapeTile != null && !escapeTile.equals(player)) {
+                log.info("[araxxor] enrage self-heal: stepping off danger {} -> {}", player, escapeTile);
+                AraxxorHelpers.walkTo(ctx, escapeTile);
+                enrageTargetTile = escapeTile;
+                needsReattack = true;
+                return CLICKED;
+            }
+        }
+
+        // Currently moving along the circle: let the step finish
+        if (Rs2Player.isMoving() && tick - ctx.getLastMoveTick() <= 1) {
+            return HOLD;
+        }
+
+        // Safe tick between cleaves (eat/drink on clean tile without interrupting cleave dodge):
+        if (!isTileDangerous(player) && Rs2Player.getHealthPercentage() <= config.enrageEatAtPercent() && hasFood()
+                && tick - lastSustainTick >= SUSTAIN_COOLDOWN_TICKS) {
+            return eat(tick, "enrage circle: eat between cleaves");
+        }
+
+        // Sip prayer potion on clean tile between cleaves if prayer is low:
+        if (!isTileDangerous(player) && Rs2Player.getBoostedSkillLevel(Skill.PRAYER) <= config.drinkPrayerAt() && hasPotion(Rs2Potion.getPrayerPotionsVariants())
+                && tick - lastSustainTick >= SUSTAIN_COOLDOWN_TICKS) {
+            return prayerPotion(tick);
+        }
+
+        // Between cleaves on a clean tile: ensure we are actively attacking Araxxor!
+        if (!isTileDangerous(player) && AraxxorHelpers.besideBoss(player, centre) && !AraxxorHelpers.isInteractingWith(boss)) {
+            boolean attacked = AraxxorHelpers.attack(boss);
+            if (attacked) {
+                ctx.setLastAttackTick(tick);
+                needsReattack = false;
+            }
+            log.info("[araxxor] enrage circle: attack Araxxor (not interacting) from {} -> {}", player, attacked);
+            return CLICKED;
+        }
+
+        return null;
+    }
+
+    /**
+     * Finds the next safe, clean tile along Araxxor's perimeter in the clockwise circle.
+     * Always advances forward (never reverse into previous cleaves!).
+     * Tests 2 tiles ahead, then 3 tiles ahead (jumping pools), then 4-5 tiles ahead (turning corner).
+     */
+    private SceneTile getSafeCircleTile(SceneTile player, SceneTile centre) {
+        Set<SceneTile> danger = ctx.dangerTiles(AraxxorHelpers.tick(), AraxxorConstants.CLEAVE_LAND_TICKS);
+
+        // If player is not on the perimeter (displaced), find the nearest clean perimeter tile:
+        if (!AraxxorHelpers.besideBoss(player, centre)) {
+            SceneTile recoveryTile = AraxxorHelpers.findTile(player, 6, danger,
+                    tile -> AraxxorHelpers.besideBoss(tile, centre) && !onAcid(AraxxorHelpers.tick(), tile),
+                    Comparator.comparingInt(player::distanceTo));
+            if (recoveryTile != null) {
+                return recoveryTile;
+            }
+        }
+
+        // Always advance clockwise (never reverse into previous cleave pools):
+        for (int step = 2; step <= 5; step++) {
+            SceneTile tile = nextCircleTile(player, centre, step, true);
+            if (!danger.contains(tile) && !onAcid(AraxxorHelpers.tick(), tile) && AraxxorHelpers.walkable(tile)) {
+                return tile;
+            }
+        }
+
+        // If all immediate perimeter tiles are pooled, find any clean tile beside Araxxor in melee range:
+        SceneTile cleanMelee = AraxxorHelpers.findTile(player, 4, danger,
+                tile -> AraxxorHelpers.besideBoss(tile, centre) && !onAcid(AraxxorHelpers.tick(), tile),
+                Comparator.comparingInt(player::distanceTo));
+        if (cleanMelee != null) {
+            return cleanMelee;
+        }
+
+        // Ultimate fallback: 2 tiles clockwise
+        return nextCircleTile(player, centre, 2, true);
+    }
+
+    private SceneTile nextCircleTile(SceneTile player, SceneTile centre, int stepSize, boolean clockwise) {
+        int half = AraxxorConstants.ARAXXOR_HALF_SIZE;
+        int cx = centre.getX();
+        int cy = centre.getY();
+        int px = player.getX();
+        int py = player.getY();
+
+        int dx = px - cx;
+        int dy = py - cy;
+
+        int minX = cx - half;
+        int maxX = cx + half;
+        int minY = cy - half;
+        int maxY = cy + half;
+
+        int edge;
+        if (dy < -half && Math.abs(dy) >= Math.abs(dx)) {
+            edge = 0; // South
+        } else if (dx < -half && Math.abs(dx) >= Math.abs(dy)) {
+            edge = 1; // West
+        } else if (dy > half && Math.abs(dy) >= Math.abs(dx)) {
+            edge = 2; // North
+        } else if (dx > half && Math.abs(dx) >= Math.abs(dy)) {
+            edge = 3; // East
+        } else if (dy < 0) {
+            edge = 0;
+        } else {
+            edge = 2;
+        }
+
+        int step = clockwise ? stepSize : -stepSize;
+
+        switch (edge) {
+            case 0: { // South edge (Y = cy - 4)
+                int nextX = px - step;
+                if (nextX >= minX && nextX <= maxX) {
+                    return new SceneTile(nextX, cy - half - 1);
+                } else if (nextX < minX) {
+                    int overflow = minX - nextX;
+                    return new SceneTile(cx - half - 1, Math.min(minY + overflow - 1, maxY));
+                } else {
+                    int overflow = nextX - maxX;
+                    return new SceneTile(cx + half + 1, Math.min(minY + overflow - 1, maxY));
+                }
+            }
+            case 1: { // West edge (X = cx - 4)
+                int nextY = py + step;
+                if (nextY >= minY && nextY <= maxY) {
+                    return new SceneTile(cx - half - 1, nextY);
+                } else if (nextY > maxY) {
+                    int overflow = nextY - maxY;
+                    return new SceneTile(Math.min(minX + overflow - 1, maxX), cy + half + 1);
+                } else {
+                    int overflow = minY - nextY;
+                    return new SceneTile(Math.min(minX + overflow - 1, maxX), cy - half - 1);
+                }
+            }
+            case 2: { // North edge (Y = cy + 4)
+                int nextX = px + step;
+                if (nextX >= minX && nextX <= maxX) {
+                    return new SceneTile(nextX, cy + half + 1);
+                } else if (nextX > maxX) {
+                    int overflow = nextX - maxX;
+                    return new SceneTile(cx + half + 1, Math.max(maxY - (overflow - 1), minY));
+                } else {
+                    int overflow = minX - nextX;
+                    return new SceneTile(cx - half - 1, Math.max(maxY - (overflow - 1), minY));
+                }
+            }
+            default: { // East edge (X = cx + 4)
+                int nextY = py - step;
+                if (nextY >= minY && nextY <= maxY) {
+                    return new SceneTile(cx + half + 1, nextY);
+                } else if (nextY < minY) {
+                    int overflow = minY - nextY;
+                    return new SceneTile(Math.max(maxX - (overflow - 1), minX), cy - half - 1);
+                } else {
+                    int overflow = nextY - maxY;
+                    return new SceneTile(Math.max(maxX - (overflow - 1), minX), cy + half + 1);
+                }
+            }
+        }
+    }
+
+    /**
+     * Step-under (Desktop "Araxxor_step-under_cropped.mp4"): always wait {@value #ENRAGE_DEPTH} tiles under
+     * him; on every "Skree!" click him (we step out and swing, the cleave lands on him), and as soon as the
+     * swing is out walk back under. A 4-tick weapon then hits on every cleave (they're 4 ticks apart).
+     */
+    private Result stepUnderEnrage(int tick, NPC boss, SceneTile player, SceneTile centre) {
         if (enrageStartTick < 0) {
             enrageStartTick = tick;
             log.info("[araxxor] enrage started");
@@ -369,10 +675,9 @@ public class AraxxorFight {
                 return CLICKED;
             }
         }
-        NPC ruptura = ctx.getRuptura();
-        SceneTile rupturaTile = AraxxorHelpers.npcTile(ruptura);
-        if (rupturaTile != null && player.distanceTo(rupturaTile) <= AraxxorConstants.RUPTURA_DANGER_DISTANCE) {
-            return stepAwayFromRuptura(player, rupturaTile, centre, player.distanceTo(rupturaTile));
+        Result rup = rupturaRunBack(tick, player, centre);
+        if (rup != null) {
+            return rup;
         }
         if (AraxxorHelpers.needsSwitch(ctx.getMeleeSetup())) {
             if (tick - lastSwitchTick <= CLICK_PENDING_TICKS) {
@@ -394,9 +699,10 @@ public class AraxxorFight {
             }
             cycleShout = shout;
             enrageAttackTick = tick;
-            boolean attacked = AraxxorHelpers.attack(AraxxorConstants.ARAXXOR_ID);
+            boolean attacked = AraxxorHelpers.attack(boss);
             if (attacked) {
                 ctx.setLastAttackTick(tick);
+                needsReattack = false;
             }
             log.info("[araxxor] enrage: Skree! (+{}) — attack from {} -> {}", tick - shout, player, attacked);
             return CLICKED;
@@ -554,7 +860,7 @@ public class AraxxorFight {
     /**
      * Acid Ball: leave its 3-wide strip. Acid Drip (the user's method): run off when he casts it, one click
      * to WALK a straight line of {@value #DRIP_LINE_LENGTH} tiles (1 tile and 1 pool a tick — running drops 2),
-     * then attack from its end. Otherwise: never stand on acid / a
+     * then step 1 tile back out so he follows onto the pooled line. Otherwise: never stand on acid / a
      * splatter warning.
      */
     private Result dodge(int tick, SceneTile player, SceneTile centre) {
@@ -595,11 +901,13 @@ public class AraxxorFight {
         return null;
     }
 
+    private static final int[][] CARDINAL_DIRS = {{0, 1}, {0, -1}, {1, 0}, {-1, 0}};
+
     /**
-     * One walk click down the best straight line (8 directions) of clean tiles: the full
-     * {@value #DRIP_LINE_LENGTH} tiles first, then the most tiles in melee range (along his side), then the
-     * end nearest the next araxyte. Melee range is a preference, not a requirement: after a ruptura run-back
-     * we're tiles away from him and still need a line (2026-12-08: "best 0" -> tile by tile on our own pools).
+     * One walk click down the best cardinal line along Araxxor's perimeter of clean tiles.
+     * Purely cardinal (North, South, East, West) — diagonals are never used as they leave pools that cannot be absorbed.
+     * Lines hugging Araxxor's cardinal body edges are strongly prioritized so that a subsequent 1-tile drag step
+     * causes Araxxor to advance onto the line, absorbing and clearing all pools while dealing heavy damage to himself.
      */
     private Result startDripLine(SceneTile player, SceneTile centre) {
         Set<SceneTile> danger = ctx.dangerTiles(AraxxorHelpers.tick(), AraxxorConstants.CLEAVE_LAND_TICKS);
@@ -607,41 +915,40 @@ public class AraxxorFight {
         SceneTile bestEnd = null;
         int bestLength = 0;
         int bestInMelee = -1;
-        int bestFocus = Integer.MAX_VALUE;
-        for (int dirX = -1; dirX <= 1; dirX++) {
-            for (int dirY = -1; dirY <= 1; dirY++) {
-                if (dirX == 0 && dirY == 0) {
-                    continue;
+        int bestScore = Integer.MIN_VALUE;
+        for (int[] dir : CARDINAL_DIRS) {
+            int dirX = dir[0];
+            int dirY = dir[1];
+            int length = 0;
+            int inMelee = 0;
+            for (int k = 1; k <= DRIP_LINE_LENGTH; k++) {
+                SceneTile tile = player.offset(dirX * k, dirY * k);
+                if (danger.contains(tile) || AraxxorHelpers.distanceToBoss(tile, centre) < 1
+                        || !AraxxorHelpers.walkable(tile)) {
+                    break;
                 }
-                int length = 0;
-                int inMelee = 0;
-                for (int k = 1; k <= DRIP_LINE_LENGTH; k++) {
-                    SceneTile tile = player.offset(dirX * k, dirY * k);
-                    if (danger.contains(tile) || AraxxorHelpers.distanceToBoss(tile, centre) < 1
-                            || !AraxxorHelpers.walkable(tile)) {
-                        break;
-                    }
-                    length = k;
-                    inMelee += AraxxorHelpers.inMeleeRange(tile, centre) ? 1 : 0;
+                length = k;
+                if (AraxxorHelpers.besideBoss(tile, centre)) {
+                    inMelee += 2;
+                } else if (AraxxorHelpers.inMeleeRange(tile, centre)) {
+                    inMelee += 1;
                 }
-                if (length == 0) {
-                    continue;
-                }
-                SceneTile end = player.offset(dirX * length, dirY * length);
-                int toFocus = focus == null ? 0 : end.distanceTo(focus);
-                boolean better = length != bestLength ? length > bestLength
-                        : inMelee != bestInMelee ? inMelee > bestInMelee
-                        : toFocus < bestFocus;
-                if (better) {
-                    bestEnd = end;
-                    bestLength = length;
-                    bestInMelee = inMelee;
-                    bestFocus = toFocus;
-                }
+            }
+            if (length == 0) {
+                continue;
+            }
+            SceneTile end = player.offset(dirX * length, dirY * length);
+            int toFocus = focus == null ? 0 : end.distanceTo(focus);
+            int score = (inMelee * 10) + (length * 2) - (toFocus / 5);
+            if (score > bestScore) {
+                bestScore = score;
+                bestEnd = end;
+                bestLength = length;
+                bestInMelee = inMelee;
             }
         }
         if (bestEnd == null || bestLength < DRIP_LINE_MIN) {
-            log.info("[araxxor] acid drip — no straight line from {} (best {}), stepping tile by tile", player, bestLength);
+            log.info("[araxxor] acid drip — no cardinal line from {} (best {}), stepping tile by tile", player, bestLength);
             dripLineEnd = player;
             dripFallback = true;
             return HOLD;
@@ -651,49 +958,70 @@ public class AraxxorFight {
             Rs2Player.toggleRunEnergy(false);
         }
         dripLineEnd = bestEnd;
-        log.info("[araxxor] acid drip — walking a {}-tile line {} -> {} ({} in melee range)", bestLength, player,
+        log.info("[araxxor] acid drip — walking a {}-tile cardinal line {} -> {} ({} in melee range)", bestLength, player,
                 bestEnd, bestInMelee);
         AraxxorHelpers.walkTo(ctx, bestEnd);
         return CLICKED;
     }
 
-    /**
-     * Walking the line: nothing may cancel it. At its end (or stopped short) we attack straight away — no step
-     * back out (user, 2026-12-09: it stood, then stepped a tile off a safe tile instead of attacking). Only
-     * while it still drips do we keep stepping to fresh tiles (standing at the line's end put 5-9 ticks of
-     * pool damage on us: 2026-12-09 T6494-6498, T6535-6543).
-     */
+    /** Walking the line: nothing may cancel it. The exact instant it finishes, attack Araxxor! */
     private Result walkDripLine(int tick, SceneTile player, SceneTile centre, boolean dripping) {
         if (dripFallback) {
             if (dripping) {
-                return standingStill(tick) ? stepToSafeTile("acid drip", player, centre) : HOLD; // a fresh tile each step
+                return stepToSafeTile("acid drip fallback", player, centre);
             }
             if (tick - ctx.getAcidDripCastTick() <= DRIP_PREP_TICKS) {
                 return HOLD; // not landed yet
             }
-            return endDrip(tick, player, centre);
+            dripLineEnd = null;
+            dripFallback = false;
+            needsReattack = true;
+            log.info("[araxxor] acid drip fallback done — attacking Araxxor immediately!");
+            boolean attacked = AraxxorHelpers.attack(ctx.getBoss());
+            if (attacked) {
+                ctx.setLastAttackTick(tick);
+                needsReattack = false;
+            }
+            return CLICKED;
         }
-        boolean arrived = player.equals(dripLineEnd) && tick - ctx.getLastMoveTick() >= 1;
-        if (!arrived && !standingStill(tick)) {
+        if (Rs2Player.isMoving() || tick - ctx.getLastMoveTick() <= 1) {
             return HOLD; // walking the line (or the click hasn't moved us yet)
         }
         if (dripping) {
-            return stepToSafeTile("acid drip still on us", player, centre);
+            SceneTile extraStep = findCleanDripContinuation(player, centre);
+            if (extraStep != null) {
+                log.info("[araxxor] acid drip still dripping — extending line {} -> {}", player, extraStep);
+                AraxxorHelpers.walkTo(ctx, extraStep);
+                dripLineEnd = extraStep;
+                return CLICKED;
+            }
         }
-        log.info("[araxxor] acid drip line done at {}", player);
-        return endDrip(tick, player, centre);
-    }
-
-    /** Drip over: leave the pool we may be standing on right away, then the normal list takes over. */
-    private Result endDrip(int tick, SceneTile player, SceneTile centre) {
+        // Drip line is finished! Attack Araxxor immediately on this very tick:
         dripLineEnd = null;
         dripFallback = false;
-        return onAcid(tick, player) ? stepToSafeTile("acid drip over, on a pool", player, centre) : null;
+        needsReattack = true;
+        if (restoreRun) {
+            restoreRun = false;
+            Rs2Player.toggleRunEnergy(true);
+        }
+        log.info("[araxxor] acid drip line done at {} — attacking Araxxor immediately!", player);
+        boolean attacked = AraxxorHelpers.attack(ctx.getBoss());
+        if (attacked) {
+            ctx.setLastAttackTick(tick);
+            needsReattack = false;
+        }
+        return CLICKED;
     }
 
-    /** Our tile hasn't changed since the last tick and no walk click is still on its way. */
-    private boolean standingStill(int tick) {
-        return tick - stillSinceTick >= 1 && tick - ctx.getLastMoveTick() >= 2;
+    private SceneTile findCleanDripContinuation(SceneTile player, SceneTile centre) {
+        Set<SceneTile> danger = ctx.dangerTiles(AraxxorHelpers.tick(), AraxxorConstants.CLEAVE_LAND_TICKS);
+        for (int[] dir : CARDINAL_DIRS) {
+            SceneTile tile = player.offset(dir[0], dir[1]);
+            if (!danger.contains(tile) && AraxxorHelpers.distanceToBoss(tile, centre) >= 1 && AraxxorHelpers.walkable(tile)) {
+                return tile;
+            }
+        }
+        return null;
     }
 
     /** Step at least {@value #ACID_BALL_SIDESTEP} tiles sideways off the ball's centre line. */
@@ -702,6 +1030,7 @@ public class AraxxorFight {
         if (out != null) {
             log.info("[araxxor] acid ball — 2 tiles out from our home tile {} -> {}", player, out);
             AraxxorHelpers.walkTo(ctx, out);
+            needsReattack = true;
             return CLICKED;
         }
         int dirX = ctx.getAcidBallDirX();
@@ -724,7 +1053,7 @@ public class AraxxorFight {
                         || !AraxxorHelpers.walkable(tile)) {
                     continue;
                 }
-                int score = (AraxxorHelpers.inMeleeRange(tile, centre) ? 0 : 100) + (side == preferred ? 0 : 10) + k;
+                int score = (AraxxorHelpers.besideBoss(tile, centre) ? 0 : 100) + (side == preferred ? 0 : 10) + k;
                 if (score < bestScore) {
                     bestScore = score;
                     best = tile;
@@ -736,7 +1065,18 @@ public class AraxxorFight {
         }
         log.info("[araxxor] acid ball rolling ({},{}) — side-stepping {} -> {}", dirX, dirY, player, best);
         AraxxorHelpers.walkTo(ctx, best);
+        needsReattack = true;
         return CLICKED;
+    }
+
+    /** True if the tile has acid pools, live splatter warnings, cleave line, or acid ball. */
+    private boolean isTileDangerous(SceneTile tile) {
+        if (tile == null) {
+            return false;
+        }
+        int tick = AraxxorHelpers.tick();
+        return ctx.dangerTiles(tick, AraxxorConstants.CLEAVE_LAND_TICKS).contains(tile)
+                || onAcid(tick, tile);
     }
 
     /** On an acid pool or a live splatter warning (not a pending cleave: the enrage cycle owns those). */
@@ -745,21 +1085,28 @@ public class AraxxorFight {
         return ctx.getAcidPools().contains(player) || (splatterUntil != null && tick <= splatterUntil);
     }
 
-    /** The nearest clean tile off our current one, in melee range if possible. */
+    /** Our tile hasn't changed since the last tick and no walk click is still on its way. */
+    private boolean standingStill(int tick) {
+        return (tick - stillSinceTick >= 1 && tick - ctx.getLastMoveTick() >= 2) || !Rs2Player.isMoving();
+    }
+
+    /** The nearest clean tile off our current one, in melee range if possible (cardinal edge preferred). */
     private Result stepToSafeTile(String reason, SceneTile player, SceneTile centre) {
         Set<SceneTile> danger = ctx.dangerTiles(AraxxorHelpers.tick(), AraxxorConstants.CLEAVE_LAND_TICKS);
         danger.add(player);
         SceneTile target = AraxxorHelpers.findTile(player, SEARCH_RADIUS, danger,
                 tile -> AraxxorHelpers.distanceToBoss(tile, centre) >= 1,
-                Comparator.<SceneTile>comparingInt(tile -> AraxxorHelpers.inMeleeRange(tile, centre) ? 0 : 1)
+                Comparator.<SceneTile>comparingInt(tile -> AraxxorHelpers.besideBoss(tile, centre) ? 0 : 1)
+                        .thenComparingInt(tile -> AraxxorHelpers.inMeleeRange(tile, centre) ? 0 : 1)
                         .thenComparingInt(player::distanceTo));
         if (target == null) {
             log.warn("[araxxor] {} at {} but no safe tile nearby", reason, player);
             return null;
         }
         log.info("[araxxor] {} — {} -> {}{}", reason, player, target,
-                AraxxorHelpers.inMeleeRange(target, centre) ? "" : " (out of melee range)");
+                AraxxorHelpers.besideBoss(target, centre) ? " (melee edge)" : " (out of melee range)");
         AraxxorHelpers.walkTo(ctx, target);
+        needsReattack = true;
         return CLICKED;
     }
 
@@ -768,10 +1115,12 @@ public class AraxxorFight {
     // =============================================================================================
 
     /**
-     * Lure it under Araxxor (the user's method): on hatch pick the side of him OPPOSITE to it, once; keep
-     * attacking while it comes; when it's {@value AraxxorConstants#RUPTURA_LURE_RUN_DISTANCE} tiles away run
-     * {@value AraxxorConstants#RUPTURA_LURE_RUN_TILES} tiles straight back. Until it has blown we hold (an
-     * attack click would walk us back into it).
+     * Ruptura (exploding spider) positioning:
+     * - We must NOT stand on the same side of the boss as Ruptura spawns/stands.
+     * - If we are on any other side, standing between the 2nd and 6th tile along that edge is fine!
+     *   We do NOT need to run to the opposite side of the boss.
+     * - Only if we are on the SAME side as Ruptura (or not on an inner edge), step to the closest clean
+     *   inner edge tile on an allowed side.
      */
     private Result ruptura(int tick, SceneTile player, SceneTile centre) {
         NPC ruptura = ctx.getRuptura();
@@ -779,54 +1128,45 @@ public class AraxxorFight {
         if (!config.lureRuptura() || rupturaTile == null) {
             return null;
         }
-        Set<SceneTile> danger = ctx.dangerTiles(tick, AraxxorConstants.CLEAVE_LAND_TICKS);
-        int distance = player.distanceTo(rupturaTile);
+        if (ctx.getRupturaRanFrom() == ruptura) {
+            return HOLD; // already stepped back for the explosion, wait for it to detonate
+        }
+
         if (ruptura != rupturaLockedFor) {
             rupturaLockedFor = ruptura;
-            int dx = rupturaTile.getX() - centre.getX();
-            int dy = rupturaTile.getY() - centre.getY();
-            rupturaNorthSouth = Math.abs(dy) >= Math.abs(dx);
-            rupturaSignX = Integer.signum(dx);
-            rupturaSignY = Integer.signum(dy);
-            log.info("[araxxor] ruptura at {} (boss {}) — our side: {}", rupturaTile, centre,
-                    rupturaNorthSouth ? (rupturaSignY < 0 ? "north" : "south") : (rupturaSignX < 0 ? "east" : "west"));
+            rupturaSpawnSide = AraxxorHelpers.getBossSide(rupturaTile, centre);
+            log.info("[araxxor] ruptura spawned on side: {}", sideName(rupturaSpawnSide));
         }
-        if (ctx.getRupturaRanFrom() == ruptura) {
-            return HOLD; // ran from it: wait for the explosion
-        }
-        int half = AraxxorConstants.ARAXXOR_HALF_SIZE;
-        // Get in position while it's still well away (and not instead of eating).
-        if (distance <= AraxxorConstants.RUPTURA_DANGER_DISTANCE || Rs2Player.isMoving()
-                || (Rs2Player.getHealthPercentage() <= config.eatAtPercent() && hasFood())) {
+
+        int rupturaSide = rupturaSpawnSide != -1 ? rupturaSpawnSide : AraxxorHelpers.getBossSide(rupturaTile, centre);
+        int playerSide = AraxxorHelpers.getBossSide(player, centre);
+
+        // If we are NOT on the same side as ruptura, AND we are on an inner edge (2nd to 6th tile), AND not on danger:
+        // We are completely fine! DO NOT RUN! Keep attacking Araxxor!
+        if (playerSide != rupturaSide && AraxxorHelpers.isInnerBossEdge(player, centre) && !isTileDangerous(player)) {
             return null;
         }
-        SceneTile spot = rupturaNorthSouth
-                ? new SceneTile(centre.getX() + rupturaSignX * half, centre.getY() - (rupturaSignY != 0 ? rupturaSignY : 1) * (half + 1))
-                : new SceneTile(centre.getX() - (rupturaSignX != 0 ? rupturaSignX : 1) * (half + 1), centre.getY() + rupturaSignY * half);
-        if (player.distanceTo(spot) <= 1) {
-            return null;
+
+        // If we ARE on the same side as ruptura, or not on an inner edge:
+        // Move to the closest clean inner edge tile on a side different from ruptura:
+        Set<SceneTile> danger = ctx.dangerTiles(tick, AraxxorConstants.CLEAVE_LAND_TICKS);
+        SceneTile target = AraxxorHelpers.findClosestInnerBossEdge(player, centre, danger, rupturaSide);
+        if (target != null && !target.equals(player)) {
+            log.info("[araxxor] ruptura on side {} — positioning on inner boss edge (not on same side) {} -> {}",
+                    sideName(rupturaSide), player, target);
+            AraxxorHelpers.walkTo(ctx, target);
+            needsReattack = true;
+            return CLICKED;
         }
-        if (danger.contains(spot) || !AraxxorHelpers.walkable(spot)) {
-            int sideX = rupturaNorthSouth ? 0 : -(rupturaSignX != 0 ? rupturaSignX : 1);
-            int sideY = rupturaNorthSouth ? -(rupturaSignY != 0 ? rupturaSignY : 1) : 0;
-            spot = AraxxorHelpers.findTile(spot, half, danger,
-                    tile -> AraxxorHelpers.inMeleeRange(tile, centre)
-                            && (sideX == 0 || Integer.signum(tile.getX() - centre.getX()) == sideX)
-                            && (sideY == 0 || Integer.signum(tile.getY() - centre.getY()) == sideY),
-                    Comparator.comparingInt(player::distanceTo));
-            if (spot == null || player.distanceTo(spot) <= 1) {
-                return null;
-            }
-        }
-        log.info("[araxxor] ruptura at {} — moving to our side of Araxxor {} -> {}", rupturaTile, player, spot);
-        AraxxorHelpers.walkTo(ctx, spot);
-        return CLICKED;
+        return null;
     }
 
     /**
-     * The ruptura is {@value AraxxorConstants#RUPTURA_LURE_RUN_DISTANCE} tiles away: run
-     * {@value AraxxorConstants#RUPTURA_LURE_RUN_TILES} tiles straight back, away from it and from Araxxor
-     * (it comes from the south -> run north). Checked before everything else in the tick.
+     * When Ruptura is close (within 3 tiles), step 2 tiles in the OPPOSITE direction of where Ruptura came from:
+     * - Spawned South -> run North
+     * - Spawned West  -> run East
+     * - Spawned North -> run South
+     * - Spawned East  -> run West
      */
     private Result rupturaRunBack(int tick, SceneTile player, SceneTile centre) {
         NPC ruptura = ctx.getRuptura();
@@ -839,46 +1179,58 @@ public class AraxxorFight {
             return null;
         }
         ctx.setRupturaRanFrom(ruptura);
-        if (ruptura != rupturaLockedFor) {
-            // Never got to pick a side (it hatched close): straight away from it.
-            return stepAwayFromRuptura(player, rupturaTile, centre, distance, true);
+
+        int spawnSide = rupturaSpawnSide != -1 ? rupturaSpawnSide : AraxxorHelpers.getBossSide(rupturaTile, centre);
+
+        // Run 2 tiles in the opposite direction of where Ruptura came from:
+        int runX = 0;
+        int runY = 0;
+        switch (spawnSide) {
+            case 0: runY = 2; break;  // Ruptura from South -> dodge North
+            case 1: runX = 2; break;  // Ruptura from West  -> dodge East
+            case 2: runY = -2; break; // Ruptura from North -> dodge South
+            case 3: runX = -2; break; // Ruptura from East  -> dodge West
         }
-        int runX = rupturaNorthSouth ? 0 : -(rupturaSignX != 0 ? rupturaSignX : 1);
-        int runY = rupturaNorthSouth ? -(rupturaSignY != 0 ? rupturaSignY : 1) : 0;
-        SceneTile run = player.offset(runX * AraxxorConstants.RUPTURA_LURE_RUN_TILES,
-                runY * AraxxorConstants.RUPTURA_LURE_RUN_TILES);
-        if (ctx.dangerTiles(tick, AraxxorConstants.CLEAVE_LAND_TICKS).contains(run) || !AraxxorHelpers.walkable(run)
-                || run.distanceTo(rupturaTile) <= distance) {
-            return stepAwayFromRuptura(player, rupturaTile, centre, distance, true);
+
+        SceneTile run = player.offset(runX, runY);
+        Set<SceneTile> danger = ctx.dangerTiles(tick, AraxxorConstants.CLEAVE_LAND_TICKS);
+        if (danger.contains(run) || onAcid(tick, run) || !AraxxorHelpers.walkable(run)) {
+            // Find any clean walkable tile in the dodge direction, away from ruptura:
+            final int fx = runX;
+            final int fy = runY;
+            run = AraxxorHelpers.findTile(player, 3, danger,
+                    tile -> !onAcid(tick, tile)
+                            && (fx == 0 || Integer.signum(tile.getX() - player.getX()) == Integer.signum(fx))
+                            && (fy == 0 || Integer.signum(tile.getY() - player.getY()) == Integer.signum(fy))
+                            && tile.distanceTo(rupturaTile) >= 2,
+                    Comparator.comparingInt(tile -> -tile.distanceTo(rupturaTile)));
         }
-        log.info("[araxxor] ruptura at {} is {} tiles away — running back {} -> {}", rupturaTile, distance, player, run);
-        AraxxorHelpers.walkTo(ctx, run);
-        return CLICKED;
+
+        if (run == null) {
+            // Fallback: any clean walkable tile >= 2 tiles from ruptura
+            run = AraxxorHelpers.findTile(player, 3, danger,
+                    tile -> tile.distanceTo(rupturaTile) >= 2 && !onAcid(tick, tile),
+                    Comparator.comparingInt(tile -> -tile.distanceTo(rupturaTile)));
+        }
+
+        if (run != null) {
+            log.info("[araxxor] ruptura close (dist {}, spawn {}) — dodging opposite direction {} -> {}",
+                    distance, sideName(spawnSide), player, run);
+            AraxxorHelpers.walkTo(ctx, run);
+            needsReattack = true;
+            return CLICKED;
+        }
+        return HOLD;
     }
 
-    /** Any tile at least {@value AraxxorConstants#RUPTURA_SAFE_DISTANCE} from it, in melee range if possible. */
-    private Result stepAwayFromRuptura(SceneTile player, SceneTile rupturaTile, SceneTile centre, int distance) {
-        return stepAwayFromRuptura(player, rupturaTile, centre, distance, false);
-    }
-
-    /** {@code now}: click even while a step is still walking (the run-back can't wait a tick). */
-    private Result stepAwayFromRuptura(SceneTile player, SceneTile rupturaTile, SceneTile centre, int distance,
-                                       boolean now) {
-        if (!now && Rs2Player.isMoving() && AraxxorHelpers.tick() - ctx.getLastMoveTick() <= 2) {
-            return HOLD; // already stepping away
+    private static String sideName(int side) {
+        switch (side) {
+            case 0: return "south";
+            case 1: return "west";
+            case 2: return "north";
+            case 3: return "east";
+            default: return "unknown";
         }
-        Set<SceneTile> danger = ctx.dangerTiles(AraxxorHelpers.tick(), AraxxorConstants.CLEAVE_LAND_TICKS);
-        SceneTile away = AraxxorHelpers.findTile(player, AraxxorConstants.RUPTURA_SAFE_DISTANCE, danger,
-                tile -> tile.distanceTo(rupturaTile) >= AraxxorConstants.RUPTURA_SAFE_DISTANCE
-                        && AraxxorHelpers.distanceToBoss(tile, centre) >= 1,
-                Comparator.<SceneTile>comparingInt(tile -> AraxxorHelpers.inMeleeRange(tile, centre) ? 0 : 1)
-                        .thenComparingInt(player::distanceTo));
-        if (away == null) {
-            return HOLD;
-        }
-        log.info("[araxxor] ruptura at {} is {} tiles away — stepping {} -> {}", rupturaTile, distance, player, away);
-        AraxxorHelpers.walkTo(ctx, away);
-        return CLICKED;
     }
 
     // =============================================================================================
@@ -890,28 +1242,36 @@ public class AraxxorFight {
      * sight (or has stopped moving — an acidic attacks from beyond our range). No target: melee gear back on.
      */
     private Result araxytes(int tick) {
-        if (ctx.isAcidDripActive(tick)) {
+        if (ctx.isAcidDripActive(tick) || ctx.isEnraged()) {
             return null;
         }
-        NPC target = araxyteTarget();
-        Rs2InventorySetup wanted = target != null ? ctx.getRangeSetup() : ctx.getMeleeSetup();
+        NPC live = config.killMirrorback() && alive(ctx.getMirrorback()) ? ctx.getMirrorback()
+                : config.killAcidic() && alive(ctx.getAcidic()) ? ctx.getAcidic() : null;
+        Rs2InventorySetup wanted = live != null ? ctx.getRangeSetup() : ctx.getMeleeSetup();
         if (AraxxorHelpers.needsSwitch(wanted)) {
             if (tick - lastSwitchTick <= CLICK_PENDING_TICKS) {
                 return HOLD; // the wield is still landing
             }
-            log.info("[araxxor] switching to the {} setup", target != null ? "range" : "melee");
+            log.info("[araxxor] switching to the {} setup", live != null ? "range" : "melee");
             AraxxorHelpers.switchTo(wanted);
             lastSwitchTick = tick;
+            if (live == null) {
+                needsReattack = true; // melee gear back on -> re-engage Araxxor
+            }
             return CLICKED;
         }
-        if (target == null) {
+        if (live == null) {
             return null;
+        }
+        NPC target = araxyteTarget(live);
+        if (target == null) {
+            return HOLD; // minion is alive, waiting for line of sight / range with crossbow equipped
         }
         if (AraxxorHelpers.isInteractingWith(target) || tick - lastMinionAttackTick <= CLICK_PENDING_TICKS) {
             return HOLD; // shooting it: don't attack Araxxor
         }
         int id = target == ctx.getMirrorback() ? AraxxorConstants.MIRRORBACK_ID : AraxxorConstants.ACIDIC_ID;
-        boolean attacked = AraxxorHelpers.attack(id);
+        boolean attacked = AraxxorHelpers.attack(target);
         if (attacked) {
             lastMinionAttackTick = tick;
         }
@@ -919,7 +1279,7 @@ public class AraxxorFight {
         return CLICKED;
     }
 
-    private NPC araxyteTarget() {
+    private NPC araxyteTarget(NPC live) {
         if (ctx.getRangeSetup() == null) {
             if (!warnedNoRangeSetup && (ctx.getMirrorback() != null || ctx.getAcidic() != null)) {
                 log.warn("[araxxor] no range switch setup configured — leaving araxytes alone");
@@ -927,8 +1287,6 @@ public class AraxxorFight {
             }
             return null;
         }
-        NPC live = config.killMirrorback() && alive(ctx.getMirrorback()) ? ctx.getMirrorback()
-                : config.killAcidic() && alive(ctx.getAcidic()) ? ctx.getAcidic() : null;
         if (live == null) {
             return null;
         }
@@ -953,13 +1311,17 @@ public class AraxxorFight {
                 || tick - lastRepositionTick < REPOSITION_COOLDOWN_TICKS || Rs2Player.isMoving()) {
             return null;
         }
+        // If we are already beside the boss in melee range, NEVER micro-position or twitch-move!
+        if (AraxxorHelpers.besideBoss(player, centre)) {
+            return null;
+        }
         SceneTile focus = nextAraxyte();
         if (focus == null) {
             return null;
         }
         Set<SceneTile> danger = ctx.dangerTiles(tick, AraxxorConstants.CLEAVE_LAND_TICKS);
         SceneTile spot = AraxxorHelpers.findTile(centre, AraxxorConstants.ARAXXOR_HALF_SIZE + 1, danger,
-                tile -> besideBoss(tile, centre),
+                tile -> AraxxorHelpers.besideBoss(tile, centre),
                 Comparator.<SceneTile>comparingInt(tile -> tile.distanceTo(focus)).thenComparingInt(player::distanceTo));
         if (spot == null || player.distanceTo(focus) - spot.distanceTo(focus) < REPOSITION_MIN_GAIN) {
             return null;
@@ -967,6 +1329,7 @@ public class AraxxorFight {
         lastRepositionTick = tick;
         log.info("[araxxor] next araxyte at {} — moving to that side of Araxxor {} -> {}", focus, player, spot);
         AraxxorHelpers.walkTo(ctx, spot);
+        needsReattack = true;
         return CLICKED;
     }
 
@@ -999,6 +1362,10 @@ public class AraxxorFight {
                 || tick - lastRepositionTick < REPOSITION_COOLDOWN_TICKS || Rs2Player.isMoving()) {
             return null;
         }
+        // If we are already beside the boss in melee range, NEVER micro-position or twitch-move!
+        if (AraxxorHelpers.besideBoss(player, centre)) {
+            return null;
+        }
         Set<SceneTile> danger = ctx.dangerTiles(tick, AraxxorConstants.CLEAVE_LAND_TICKS);
         int[][] order = homeOrder(player, centre);
         for (int[] home : order) {
@@ -1019,6 +1386,7 @@ public class AraxxorFight {
             log.info("[araxxor] acid ball fight — to home tile {} ({} side, tile {}) from {}", tile,
                     SIDE_NAMES[home[0]], home[1] < 0 ? 3 : 5, player);
             AraxxorHelpers.walkTo(ctx, tile);
+            needsReattack = true;
             return CLICKED;
         }
         return null;
@@ -1079,10 +1447,7 @@ public class AraxxorFight {
 
     /** In melee range on one of his sides (not a diagonal corner, which can't be meleed from). */
     private static boolean besideBoss(SceneTile tile, SceneTile centre) {
-        int half = AraxxorConstants.ARAXXOR_HALF_SIZE;
-        int ax = Math.abs(tile.getX() - centre.getX());
-        int ay = Math.abs(tile.getY() - centre.getY());
-        return (ax == half + 1 && ay <= half) || (ay == half + 1 && ax <= half);
+        return AraxxorHelpers.besideBoss(tile, centre);
     }
 
     /** The live mirrorback/acidic we want dead, else the next egg if it holds one; null for a ruptura egg. */
@@ -1147,21 +1512,40 @@ public class AraxxorFight {
      * it), the drip step-back letting him walk onto the pools, and standing on acid (handled above).
      */
     private Result attackBoss(int tick, NPC boss, SceneTile player) {
-        if (AraxxorHelpers.isInteractingWith(boss) || tick < ctx.getHoldAttackUntilTick()
-                || tick - ctx.getLastAttackTick() <= CLICK_PENDING_TICKS) {
+        if (boss == null) {
             return null;
-        }
-        if (Rs2Player.isMoving() && tick - ctx.getLastMoveTick() <= 1) {
-            return null; // let the step we just clicked land
         }
         if (AraxxorHelpers.needsSwitch(ctx.getMeleeSetup())) {
             return null; // araxytes() puts melee back on first
         }
-        boolean attacked = AraxxorHelpers.attack(AraxxorConstants.ARAXXOR_ID);
+        if (tick == ctx.getLastAttackTick()) {
+            return null;
+        }
+
+        // If we are actively walking a drip line or running from ruptura, let the walk complete:
+        if (dripLineEnd != null || (ctx.getRupturaRanFrom() != null && ctx.getRuptura() != null)) {
+            return null;
+        }
+
+        boolean inMelee = AraxxorHelpers.besideBoss(player, ctx.getBossCentre());
+        boolean interacting = AraxxorHelpers.isInteractingWith(boss);
+
+        // We attack if:
+        // 1. needsReattack was flagged (after eating, drinking, gear switch, drip, or completing a dodge)
+        // 2. We are not interacting with Araxxor
+        // 3. We are out of melee range and standing still
+        boolean shouldAttack = needsReattack || !interacting || (!inMelee && !Rs2Player.isMoving());
+        if (!shouldAttack) {
+            return null;
+        }
+
+        boolean attacked = AraxxorHelpers.attack(boss);
         if (attacked) {
             ctx.setLastAttackTick(tick);
+            needsReattack = false;
         }
-        log.info("[araxxor] attack Araxxor from {} -> {}", player, attacked);
+        log.info("[araxxor] attack Araxxor from {} (inMelee={}, interacting={}, reattack={}) -> {}",
+                player, inMelee, interacting, needsReattack, attacked);
         return CLICKED;
     }
 
@@ -1184,6 +1568,10 @@ public class AraxxorFight {
             if (ghost.hasRequirements() && Rs2Magic.hasRequiredRunes(ghost)) {
                 boolean cast = Rs2Magic.cast(ghost);
                 log.info("[araxxor] summoning {} -> {}", ghost, cast);
+                if (cast) {
+                    Rs2Tab.switchTo(InterfaceTab.INVENTORY);
+                    needsReattack = true;
+                }
                 return CLICKED;
             }
         }
@@ -1202,9 +1590,14 @@ public class AraxxorFight {
     // Sustain
     // =============================================================================================
 
-    /** Eat / prayer potion at the configured thresholds. */
+    /** Eat / prayer potion at the configured thresholds (never on dangerous tiles). */
     private Result sustain(int tick) {
         if (tick - lastSustainTick < SUSTAIN_COOLDOWN_TICKS) {
+            return null;
+        }
+        SceneTile player = AraxxorHelpers.playerTile();
+        // NEVER eat on a dangerous tile! Must step off to a clean tile first!
+        if (isTileDangerous(player)) {
             return null;
         }
         if (Rs2Player.getHealthPercentage() <= config.eatAtPercent() && hasFood()) {
@@ -1218,18 +1611,36 @@ public class AraxxorFight {
         if (tick - lastSustainTick < SUSTAIN_COOLDOWN_TICKS) {
             return null;
         }
-        if (Rs2Player.getBoostedSkillLevel(Skill.PRAYER) <= config.drinkPrayerAt() && hasPotion(Rs2Potion.getPrayerPotionsVariants())) {
-            lastSustainTick = tick;
-            boolean drank = Rs2Player.drinkPrayerPotionAt(config.drinkPrayerAt());
-            log.info("[araxxor] prayer potion (prayer {}) -> {}", Rs2Player.getBoostedSkillLevel(Skill.PRAYER), drank);
-            return CLICKED;
+        SceneTile player = AraxxorHelpers.playerTile();
+        if (isTileDangerous(player)) {
+            return null;
+        }
+        if (Rs2Player.getBoostedSkillLevel(Skill.PRAYER) <= config.drinkPrayerAt()) {
+            Rs2ItemModel pot = potion(Rs2Potion.getPrayerPotionsVariants());
+            if (pot != null) {
+                lastSustainTick = tick;
+                boolean drank = AraxxorHelpers.quickUseItem(pot, "Drink");
+                if (drank) {
+                    needsReattack = true;
+                }
+                log.info("[araxxor] prayer potion (prayer {}) -> {}", Rs2Player.getBoostedSkillLevel(Skill.PRAYER), drank);
+                return CLICKED;
+            }
         }
         return null;
     }
 
     private Result eat(int tick, String why) {
         lastSustainTick = tick;
-        boolean ate = Rs2Player.useFood();
+        List<Rs2ItemModel> foods = Rs2Inventory.getInventoryFood();
+        boolean ate = false;
+        if (!foods.isEmpty()) {
+            Rs2ItemModel food = foods.get(0);
+            ate = AraxxorHelpers.quickUseItem(food, "Eat") || AraxxorHelpers.quickUseItem(food, "Drink");
+        }
+        if (ate) {
+            needsReattack = true;
+        }
         log.info("[araxxor] {} (hp {}%) -> {}", why, (int) Rs2Player.getHealthPercentage(), ate);
         return CLICKED;
     }
@@ -1244,7 +1655,10 @@ public class AraxxorFight {
             lastVenomTick = tick;
             ctx.setVenomRefreshPending(false);
             Rs2ItemModel potion = potion(Rs2Potion.getAntiVenomVariants());
-            boolean drank = potion != null && Rs2Inventory.interact(potion, "Drink");
+            boolean drank = potion != null && AraxxorHelpers.quickUseItem(potion, "Drink");
+            if (drank) {
+                needsReattack = true;
+            }
             log.info("[araxxor] anti-venom ({}) -> {}", potion == null ? "?" : potion.getName(), drank);
             return CLICKED;
         }
@@ -1253,10 +1667,13 @@ public class AraxxorFight {
             return null;
         }
         lastSustainTick = tick;
-        boolean drank = Rs2Inventory.interact(combat, "Drink");
-        if (drank && combat.getId() == AraxxorConstants.CHUGGING_BARREL_ID) {
-            barrelDrinkTick = tick;
-            barrelBoostBefore = meleeBoostSum();
+        boolean drank = AraxxorHelpers.quickUseItem(combat, "Drink");
+        if (drank) {
+            needsReattack = true;
+            if (combat.getId() == AraxxorConstants.CHUGGING_BARREL_ID) {
+                barrelDrinkTick = tick;
+                barrelBoostBefore = meleeBoostSum();
+            }
         }
         log.info("[araxxor] combat potion ({}) -> {}", combat.getName(), drank);
         return CLICKED;
@@ -1267,12 +1684,37 @@ public class AraxxorFight {
                 || (!Rs2Player.hasAntiVenomActive() && tick - lastVenomTick > VENOM_RECHECK_TICKS);
     }
 
+    private Result preCombatPotion(int tick) {
+        if (tick - lastSustainTick < SUSTAIN_COOLDOWN_TICKS) {
+            return null;
+        }
+        int repotThreshold = 15; // refresh to high boost before boss spawns
+        Rs2ItemModel combat = combatPotion(tick, repotThreshold);
+        if (combat == null) {
+            return null;
+        }
+        lastSustainTick = tick;
+        boolean drank = AraxxorHelpers.quickUseItem(combat, "Drink");
+        if (drank) {
+            needsReattack = true;
+            if (combat.getId() == AraxxorConstants.CHUGGING_BARREL_ID) {
+                barrelDrinkTick = tick;
+                barrelBoostBefore = meleeBoostSum();
+            }
+        }
+        log.info("[araxxor] pre-spawn combat potion ({}) -> {}", combat.getName(), drank);
+        return CLICKED;
+    }
+
     /**
      * The carried potion that re-boosts the most melee stats whose boost dropped below the configured
      * margin; a usable chugging barrel (super attack/strength/defence) wins ties. Null if none is low.
      */
     private Rs2ItemModel combatPotion(int tick) {
-        int repot = config.repotBoostBelow();
+        return combatPotion(tick, config.repotBoostBelow());
+    }
+
+    private Rs2ItemModel combatPotion(int tick, int repot) {
         if (repot <= 0) {
             return null;
         }

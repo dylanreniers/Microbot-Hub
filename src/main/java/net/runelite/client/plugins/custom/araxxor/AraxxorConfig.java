@@ -37,6 +37,22 @@ public interface AraxxorConfig extends Config {
         }
     }
 
+    enum FightMethod {
+        SIDE_STEP("Side step (circle boss)"),
+        STEP_UNDER("Step under");
+
+        private final String label;
+
+        FightMethod(String label) {
+            this.label = label;
+        }
+
+        @Override
+        public String toString() {
+            return label;
+        }
+    }
+
     enum CorpseChoice {
         HARVEST("Harvest"),
         DESTROY("Destroy");
@@ -100,6 +116,17 @@ public interface AraxxorConfig extends Config {
     )
     default OffensivePrayer offensivePrayer() {
         return OffensivePrayer.PIETY;
+    }
+
+    @ConfigItem(
+            keyName = "fightMethod",
+            name = "Fight method",
+            description = "Method for dealing with cleaves and enrage: Side step (circle around the boss with each attack) or Step under",
+            section = fightSection,
+            position = 1
+    )
+    default FightMethod fightMethod() {
+        return FightMethod.SIDE_STEP;
     }
 
     @ConfigItem(

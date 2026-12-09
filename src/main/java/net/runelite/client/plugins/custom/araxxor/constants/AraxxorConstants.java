@@ -35,6 +35,8 @@ public final class AraxxorConstants {
     /** Out-of-melee-range attack (magic against a melee-geared player), projectile 1622. */
     public static final int ANIM_RANGED_MAGIC = 11479;
     public static final int ANIM_ACID_DRIP = 11477;
+    /** Acid splatter lob (warning gfx 2923 spawns on floor, pools land ~4 ticks later). */
+    public static final int ANIM_ACID_SPLATTER = 11478;
     /** Acid Ball special (green south-east egg). */
     public static final int ANIM_ACID_BALL = 11476;
     public static final int ANIM_DEATH = 11481;

@@ -8,7 +8,9 @@ import net.runelite.client.plugins.custom.araxxor.core.AraxxorContext;
 import net.runelite.client.plugins.custom.araxxor.core.AraxxorHelpers;
 import net.runelite.client.plugins.custom.araxxor.core.SceneTile;
 import net.runelite.client.plugins.microbot.Microbot;
+import net.runelite.client.plugins.microbot.api.npc.models.Rs2NpcModel;
 import net.runelite.client.plugins.microbot.api.tileobject.models.Rs2TileObjectModel;
+import net.runelite.client.plugins.microbot.globval.enums.InterfaceTab;
 import net.runelite.client.plugins.microbot.util.Rs2InventorySetup;
 import net.runelite.client.plugins.microbot.util.bank.Rs2Bank;
 import net.runelite.client.plugins.microbot.util.camera.Rs2Camera;
@@ -17,12 +19,15 @@ import net.runelite.client.plugins.microbot.util.grounditem.LootingParameters;
 import net.runelite.client.plugins.microbot.util.grounditem.Rs2GroundItem;
 import net.runelite.client.plugins.microbot.util.inventory.Rs2Inventory;
 import net.runelite.client.plugins.microbot.util.inventory.Rs2ItemModel;
+import net.runelite.client.plugins.microbot.util.magic.Rs2Magic;
+import net.runelite.client.plugins.microbot.util.magic.thralls.Rs2Thrall;
 import net.runelite.client.plugins.microbot.util.misc.Rs2Potion;
 import net.runelite.client.plugins.microbot.util.player.Rs2Player;
 import net.runelite.client.plugins.microbot.util.poh.PohTeleports;
 import net.runelite.client.plugins.microbot.util.prayer.Rs2Prayer;
 import net.runelite.client.plugins.microbot.util.prayer.Rs2PrayerEnum;
 import net.runelite.client.plugins.microbot.util.skills.slayer.Rs2Slayer;
+import net.runelite.client.plugins.microbot.util.tabs.Rs2Tab;
 import net.runelite.client.plugins.microbot.util.walker.Rs2Walker;
 
 import java.util.List;
@@ -62,7 +67,7 @@ public class AraxxorTrip {
     /** Walk to a tunnel clicked from up to {@value #TUNNEL_SEARCH_DISTANCE} tiles away, then the crawl. */
     private static final int TUNNEL_WALK_TIMEOUT_MS = 20_000;
     /** On entering the lair, run this many tiles west into the arena (Araxxor spawns west of the entry). */
-    private static final int ARENA_RUN_TILES = 6;
+    private static final int ARENA_RUN_TILES = 9;
     private static final int TUNNEL_TIMEOUT_MS = 10_000;
 
     private static final Pattern DOSES = Pattern.compile("\\((\\d)\\)$");
@@ -105,9 +110,12 @@ public class AraxxorTrip {
     private boolean useCorpse(AraxxorConfig.CorpseChoice choice) {
         String option = choice.getOption();
         for (int attempt = 1; attempt <= CORPSE_ATTEMPTS && ctx.isCorpsePresent(); attempt++) {
-            Boolean clicked = Microbot.getClientThread().invoke((Supplier<Boolean>) () -> Microbot.getRs2NpcCache().query()
-                    .withId(AraxxorConstants.ARAXXOR_CORPSE_ID)
-                    .interact(option));
+            Boolean clicked = Microbot.getClientThread().invoke((Supplier<Boolean>) () -> {
+                Rs2NpcModel corpse = Microbot.getRs2NpcCache().query()
+                        .withId(AraxxorConstants.ARAXXOR_CORPSE_ID)
+                        .nearest();
+                return corpse != null && corpse.click(option);
+            });
             log.info("[araxxor] {} corpse (attempt {}) -> {}", option, attempt, clicked);
             if (choice == AraxxorConfig.CorpseChoice.DESTROY
                     && sleepUntil(Rs2Dialogue::isInDialogue, 3_000)) {
@@ -494,8 +502,8 @@ public class AraxxorTrip {
     }
 
     /**
-     * Just through the tunnel: a dialog shows and Araxxor spawns a few seconds later. Run west into the arena
-     * right away (the walk click also closes the dialog); the fight loop drinks the potions meanwhile.
+     * Just through the tunnel: a dialog shows and Araxxor spawns a few seconds later. Run directly into melee
+     * range of Araxxor's spawn spot, drink combat potion, summon greater ghost thrall, and turn on prayers.
      */
     private void runIntoArena() {
         sleep(600, 900); // let the scene settle after the load
@@ -503,9 +511,58 @@ public class AraxxorTrip {
         if (me == null) {
             return;
         }
-        SceneTile west = me.offset(-ARENA_RUN_TILES, 0);
-        log.info("[araxxor] in the lair — running west {} -> {}", me, west);
-        AraxxorHelpers.walkTo(ctx, west);
+        SceneTile spawnMeleeSpot = me.offset(-ARENA_RUN_TILES, 2);
+        log.info("[araxxor] in the lair — running into boss melee spawn spot {} -> {}", me, spawnMeleeSpot);
+        AraxxorHelpers.walkTo(ctx, spawnMeleeSpot);
+        sleep(600, 900);
+        prepForLair();
+    }
+
+    /** Pre-pot combat potion, summon greater ghost thrall, and ensure prayers are active before Araxxor spawns. */
+    private void prepForLair() {
+        // 1. Drink combat potion
+        Rs2ItemModel barrel = Rs2Inventory.get(AraxxorConstants.CHUGGING_BARREL_ID);
+        if (barrel != null) {
+            boolean drank = Rs2Inventory.interact(barrel, "Drink");
+            log.info("[araxxor] lair prep: chugging barrel -> {}", drank);
+            sleep(600, 900);
+        } else {
+            Rs2ItemModel combatPot = firstDosed(List.of(
+                    "Divine super combat potion", "Super combat potion", "Combat potion",
+                    "Divine super attack potion", "Super attack", "Attack potion"
+            ));
+            if (combatPot != null) {
+                boolean drank = Rs2Inventory.interact(combatPot, "Drink");
+                log.info("[araxxor] lair prep: combat potion ({}) -> {}", combatPot.getName(), drank);
+                sleep(600, 900);
+            }
+        }
+
+        // 2. Summon Greater Ghost thrall
+        if (config.summonThrall()) {
+            for (Rs2Thrall ghost : new Rs2Thrall[]{Rs2Thrall.GREATER_GHOST, Rs2Thrall.SUPERIOR_GHOST, Rs2Thrall.LESSER_GHOST}) {
+                if (ghost.hasRequirements() && Rs2Magic.hasRequiredRunes(ghost)) {
+                    boolean cast = Rs2Magic.cast(ghost);
+                    log.info("[araxxor] lair prep: summoning {} -> {}", ghost, cast);
+                    sleep(600, 900);
+                    break;
+                }
+            }
+        }
+
+        // 3. Ensure Protect from Melee + offensive prayer (Piety) are ON
+        if (!Rs2Prayer.isPrayerActive(Rs2PrayerEnum.PROTECT_MELEE)) {
+            Rs2Prayer.toggle(Rs2PrayerEnum.PROTECT_MELEE);
+            sleep(300, 500);
+        }
+        Rs2PrayerEnum offensive = config.offensivePrayer().getPrayer();
+        if (offensive != null && !Rs2Prayer.isPrayerActive(offensive)) {
+            Rs2Prayer.toggle(offensive);
+            sleep(300, 500);
+        }
+
+        // 4. Ensure Inventory tab is open
+        Rs2Tab.switchTo(InterfaceTab.INVENTORY);
     }
 
     /** In an instance (the lair is one). Client thread read. */

@@ -5,6 +5,7 @@ import lombok.extern.slf4j.Slf4j;
 import net.runelite.client.plugins.custom.araxxor.core.AraxxorContext;
 import net.runelite.client.plugins.custom.araxxor.core.AraxxorHelpers;
 import net.runelite.client.plugins.microbot.Microbot;
+import net.runelite.client.plugins.microbot.ScriptPauseController;
 import net.runelite.client.plugins.microbot.inventorysetups.InventorySetup;
 import net.runelite.client.plugins.microbot.util.input.InputArbiter;
 import net.runelite.client.plugins.microbot.util.Rs2InventorySetup;
@@ -12,6 +13,7 @@ import net.runelite.client.plugins.microbot.util.prayer.Rs2Prayer;
 import net.runelite.client.plugins.util.AbstractScript;
 
 import javax.inject.Inject;
+import java.util.concurrent.TimeUnit;
 
 /**
  * The whole bot as one loop (every {@value #LOOP_MS} ms), dispatched by phase:
@@ -54,9 +56,29 @@ public class AraxxorScript extends AbstractScript {
         log.info("[araxxor] starting v{}", AraxxorPlugin.version);
         stopping = false;
         autoRunBefore = Microbot.enableAutoRunOn;
+        InputArbiter.setDisabled(true);
         context.reset();
         fight = new AraxxorFight(context, config);
         trip = new AraxxorTrip(context, config);
+    }
+
+    @Override
+    public boolean run() {
+        initialize();
+        InputArbiter.setDisabled(true);
+        mainScheduledFuture = scheduledExecutorService.scheduleWithFixedDelay(() -> {
+            try {
+                InputArbiter.setDisabled(true);
+                if (!Microbot.isLoggedIn() || ScriptPauseController.isPaused()) {
+                    return;
+                }
+                tick();
+            } catch (Exception ex) {
+                onException(ex);
+                log.error("Exception during tick.", ex);
+            }
+        }, 0, getTickDelay(), TimeUnit.MILLISECONDS);
+        return true;
     }
 
     @Override
@@ -178,6 +200,7 @@ public class AraxxorScript extends AbstractScript {
     public void onShutdown() {
         // Runs BEFORE the loop is cancelled: make every further pass a no-op first.
         stopping = true;
+        InputArbiter.setDisabled(false);
         Microbot.enableAutoRunOn = autoRunBefore;
         Rs2Prayer.disableAllPrayers();
         context.reset();

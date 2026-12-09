@@ -64,7 +64,7 @@ import java.util.Set;
 @UnderDevelopment
 public class AraxxorPlugin extends Plugin {
 
-    public static final String version = "1.4.3";
+    public static final String version = "1.5.6";
 
     @Inject
     private Client client;
@@ -140,6 +140,7 @@ public class AraxxorPlugin extends Plugin {
             record("acidic gone");
         } else if (npc == ctx.getRuptura()) {
             ctx.setRuptura(null);
+            ctx.setRupturaRanFrom(null);
             record("ruptura gone");
         } else if (npc.getId() == AraxxorConstants.ARAXXOR_CORPSE_ID) {
             ctx.setCorpsePresent(false);
@@ -234,6 +235,9 @@ public class AraxxorPlugin extends Plugin {
                 case AraxxorConstants.ANIM_ACID_DRIP:
                     ctx.setAcidDripCastTick(client.getTickCount());
                     record("acid drip incoming");
+                    break;
+                case AraxxorConstants.ANIM_ACID_SPLATTER:
+                    record("acid splatter incoming");
                     break;
                 case AraxxorConstants.ANIM_ACID_BALL:
                     onAcidBallCast();
