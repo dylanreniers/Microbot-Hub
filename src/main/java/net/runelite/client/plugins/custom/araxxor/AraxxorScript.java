@@ -7,6 +7,9 @@ import net.runelite.client.plugins.custom.araxxor.core.AraxxorHelpers;
 import net.runelite.client.plugins.microbot.Microbot;
 import net.runelite.client.plugins.microbot.ScriptPauseController;
 import net.runelite.client.plugins.microbot.inventorysetups.InventorySetup;
+import net.runelite.client.plugins.microbot.util.antiban.Rs2Antiban;
+import net.runelite.client.plugins.microbot.util.antiban.Rs2AntibanSettings;
+import net.runelite.client.plugins.microbot.util.antiban.enums.ActivityIntensity;
 import net.runelite.client.plugins.microbot.util.input.InputArbiter;
 import net.runelite.client.plugins.microbot.util.Rs2InventorySetup;
 import net.runelite.client.plugins.microbot.util.prayer.Rs2Prayer;
@@ -57,6 +60,7 @@ public class AraxxorScript extends AbstractScript {
         stopping = false;
         autoRunBefore = Microbot.enableAutoRunOn;
         InputArbiter.setDisabled(true);
+        applyMouseSettings();
         context.reset();
         fight = new AraxxorFight(context, config);
         trip = new AraxxorTrip(context, config);
@@ -97,6 +101,7 @@ public class AraxxorScript extends AbstractScript {
 
     private void pass() {
         logEvents();
+        applyMouseSettings();
         // In the fight run is ours: auto-run (Script.run()) turned it back on 2-3 ticks after every Acid Drip
         // run-off, so the drip line was run at 2 pools a tick (2026-12-08 21:38 recorder, VARP 173).
         Microbot.enableAutoRunOn = autoRunBefore && context.getPhase() != AraxxorContext.Phase.FIGHT;
@@ -201,9 +206,22 @@ public class AraxxorScript extends AbstractScript {
         // Runs BEFORE the loop is cancelled: make every further pass a no-op first.
         stopping = true;
         InputArbiter.setDisabled(false);
+        Rs2AntibanSettings.dynamicIntensity = true;
+        Rs2AntibanSettings.simulateMistakes = true;
+        Rs2AntibanSettings.simulateFatigue = true;
         Microbot.enableAutoRunOn = autoRunBefore;
         Rs2Prayer.disableAllPrayers();
         context.reset();
+    }
+
+    private void applyMouseSettings() {
+        boolean direct = config.mouseStyle() == AraxxorConfig.MouseStyle.DIRECT;
+        AraxxorHelpers.setDirectMouse(direct);
+        if (!direct) {
+            Rs2Antiban.setActivityIntensity(ActivityIntensity.EXTREME);
+            Rs2AntibanSettings.simulateMistakes = false;
+            Rs2AntibanSettings.simulateFatigue = false;
+        }
     }
 
     @Override

@@ -189,6 +189,7 @@ public class AraxxorFight {
     private int enrageAttackTick = -1;
     /** Ate on the swing tick: walk back under on the next one. */
     private boolean enrageUnderNext;
+    private int stepUnderSide = -1;
     // pending clicks
     private int lastSwitchTick = -100;
     private int lastMinionAttackTick = -100;
@@ -231,6 +232,7 @@ public class AraxxorFight {
         enrageWalkShout = -100;
         enrageAttackShout = -100;
         enrageTargetTile = null;
+        stepUnderSide = -1;
     }
 
     /** One pass; at most one click per game tick. */
@@ -485,7 +487,7 @@ public class AraxxorFight {
         }
 
         // Re-attack Araxxor if needsReattack was flagged (e.g. after eating between cleaves):
-        if (needsReattack && !Rs2Player.isMoving() && AraxxorHelpers.besideBoss(player, centre)) {
+        if (needsReattack && !Rs2Player.isMoving() && AraxxorHelpers.besideBossOrOuter(player, centre)) {
             boolean attacked = AraxxorHelpers.attack(boss);
             if (attacked) {
                 ctx.setLastAttackTick(tick);
@@ -526,7 +528,7 @@ public class AraxxorFight {
         }
 
         // Between cleaves on a clean tile: ensure we are actively attacking Araxxor!
-        if (!isTileDangerous(player) && AraxxorHelpers.besideBoss(player, centre) && !AraxxorHelpers.isInteractingWith(boss)) {
+        if (!isTileDangerous(player) && AraxxorHelpers.besideBossOrOuter(player, centre) && !AraxxorHelpers.isInteractingWith(boss)) {
             boolean attacked = AraxxorHelpers.attack(boss);
             if (attacked) {
                 ctx.setLastAttackTick(tick);
@@ -542,42 +544,79 @@ public class AraxxorFight {
     /**
      * Finds the next safe, clean tile along Araxxor's perimeter in the clockwise circle.
      * Always advances forward (never reverse into previous cleaves!).
-     * Tests 2 tiles ahead, then 3 tiles ahead (jumping pools), then 4-5 tiles ahead (turning corner).
+     * Tests Layer 1 (direct perimeter, distance 1). If Layer 1 ahead runs out of space / is covered in acid,
+     * moves back 1 tile to Layer 2 (distance 2) to create a clean outer circle around the boss!
      */
     private SceneTile getSafeCircleTile(SceneTile player, SceneTile centre) {
         Set<SceneTile> danger = ctx.dangerTiles(AraxxorHelpers.tick(), AraxxorConstants.CLEAVE_LAND_TICKS);
+        int currentDist = AraxxorHelpers.distanceToBoss(player, centre);
 
-        // If player is not on the perimeter (displaced), find the nearest clean perimeter tile:
-        if (!AraxxorHelpers.besideBoss(player, centre)) {
+        // If player is displaced beyond Layer 2 (e.g. knocked back), recover to nearest clean perimeter tile:
+        if (!AraxxorHelpers.besideBossOrOuter(player, centre)) {
             SceneTile recoveryTile = AraxxorHelpers.findTile(player, 6, danger,
-                    tile -> AraxxorHelpers.besideBoss(tile, centre) && !onAcid(AraxxorHelpers.tick(), tile),
+                    tile -> AraxxorHelpers.besideBossOrOuter(tile, centre) && !onAcid(AraxxorHelpers.tick(), tile),
                     Comparator.comparingInt(player::distanceTo));
             if (recoveryTile != null) {
                 return recoveryTile;
             }
         }
 
-        // Always advance clockwise (never reverse into previous cleave pools):
+        // 1. If currently on Layer 1, try advancing along Layer 1 first:
+        if (currentDist <= 1) {
+            for (int step = 2; step <= 5; step++) {
+                SceneTile tile = nextCircleTile(player, centre, step, true, 1);
+                if (!danger.contains(tile) && !onAcid(AraxxorHelpers.tick(), tile) && AraxxorHelpers.walkable(tile)) {
+                    return tile;
+                }
+            }
+        }
+
+        // 2. If Layer 1 ahead is blocked by acid pools (ran out of direct space around the boss)
+        // OR we are already on Layer 2:
+        // Move back a tile to create an outer circle around the boss (Layer 2)!
         for (int step = 2; step <= 5; step++) {
-            SceneTile tile = nextCircleTile(player, centre, step, true);
+            SceneTile tile = nextCircleTile(player, centre, step, true, 2);
             if (!danger.contains(tile) && !onAcid(AraxxorHelpers.tick(), tile) && AraxxorHelpers.walkable(tile)) {
+                log.info("[araxxor] enrage circle: using outer circle (Layer 2) {} -> {}", player, tile);
                 return tile;
             }
         }
 
-        // If all immediate perimeter tiles are pooled, find any clean tile beside Araxxor in melee range:
-        SceneTile cleanMelee = AraxxorHelpers.findTile(player, 4, danger,
-                tile -> AraxxorHelpers.besideBoss(tile, centre) && !onAcid(AraxxorHelpers.tick(), tile),
-                Comparator.comparingInt(player::distanceTo));
-        if (cleanMelee != null) {
-            return cleanMelee;
+        // Also check stepping straight back 1 tile to Layer 2 from current position:
+        SceneTile straightBack = nextCircleTile(player, centre, 0, true, 2);
+        if (!danger.contains(straightBack) && !onAcid(AraxxorHelpers.tick(), straightBack) && AraxxorHelpers.walkable(straightBack)) {
+            log.info("[araxxor] enrage circle: stepping straight back to Layer 2 {} -> {}", player, straightBack);
+            return straightBack;
         }
 
-        // Ultimate fallback: 2 tiles clockwise
-        return nextCircleTile(player, centre, 2, true);
+        // 3. If currently on Layer 2, check if Layer 1 has cleared up ahead:
+        if (currentDist == 2) {
+            for (int step = 2; step <= 5; step++) {
+                SceneTile tile = nextCircleTile(player, centre, step, true, 1);
+                if (!danger.contains(tile) && !onAcid(AraxxorHelpers.tick(), tile) && AraxxorHelpers.walkable(tile)) {
+                    log.info("[araxxor] enrage circle: stepping back into inner circle (Layer 1) {} -> {}", player, tile);
+                    return tile;
+                }
+            }
+        }
+
+        // 4. Fallback: find any clean tile beside Araxxor or on outer ring in attack range:
+        SceneTile cleanAny = AraxxorHelpers.findTile(player, 5, danger,
+                tile -> AraxxorHelpers.besideBossOrOuter(tile, centre) && !onAcid(AraxxorHelpers.tick(), tile),
+                Comparator.comparingInt(player::distanceTo));
+        if (cleanAny != null) {
+            return cleanAny;
+        }
+
+        // Ultimate fallback: 2 tiles clockwise on Layer 2 (outer ring)
+        return nextCircleTile(player, centre, 2, true, 2);
     }
 
     private SceneTile nextCircleTile(SceneTile player, SceneTile centre, int stepSize, boolean clockwise) {
+        return nextCircleTile(player, centre, stepSize, clockwise, 1);
+    }
+
+    private SceneTile nextCircleTile(SceneTile player, SceneTile centre, int stepSize, boolean clockwise, int layer) {
         int half = AraxxorConstants.ARAXXOR_HALF_SIZE;
         int cx = centre.getX();
         int cy = centre.getY();
@@ -587,10 +626,13 @@ public class AraxxorFight {
         int dx = px - cx;
         int dy = py - cy;
 
-        int minX = cx - half;
-        int maxX = cx + half;
-        int minY = cy - half;
-        int maxY = cy + half;
+        // At layer L (L=1: 1 tile away; L=2: 2 tiles away):
+        int edgeOffset = half + layer; // L=1 -> 4; L=2 -> 5
+        int cornerSpan = half + (layer - 1); // L=1 -> 3; L=2 -> 4
+        int minX = cx - cornerSpan;
+        int maxX = cx + cornerSpan;
+        int minY = cy - cornerSpan;
+        int maxY = cy + cornerSpan;
 
         int edge;
         if (dy < -half && Math.abs(dy) >= Math.abs(dx)) {
@@ -610,52 +652,52 @@ public class AraxxorFight {
         int step = clockwise ? stepSize : -stepSize;
 
         switch (edge) {
-            case 0: { // South edge (Y = cy - 4)
+            case 0: { // South edge (Y = cy - edgeOffset)
                 int nextX = px - step;
                 if (nextX >= minX && nextX <= maxX) {
-                    return new SceneTile(nextX, cy - half - 1);
+                    return new SceneTile(nextX, cy - edgeOffset);
                 } else if (nextX < minX) {
                     int overflow = minX - nextX;
-                    return new SceneTile(cx - half - 1, Math.min(minY + overflow - 1, maxY));
+                    return new SceneTile(cx - edgeOffset, Math.min(minY + overflow - 1, maxY));
                 } else {
                     int overflow = nextX - maxX;
-                    return new SceneTile(cx + half + 1, Math.min(minY + overflow - 1, maxY));
+                    return new SceneTile(cx + edgeOffset, Math.min(minY + overflow - 1, maxY));
                 }
             }
-            case 1: { // West edge (X = cx - 4)
+            case 1: { // West edge (X = cx - edgeOffset)
                 int nextY = py + step;
                 if (nextY >= minY && nextY <= maxY) {
-                    return new SceneTile(cx - half - 1, nextY);
+                    return new SceneTile(cx - edgeOffset, nextY);
                 } else if (nextY > maxY) {
                     int overflow = nextY - maxY;
-                    return new SceneTile(Math.min(minX + overflow - 1, maxX), cy + half + 1);
+                    return new SceneTile(Math.min(minX + overflow - 1, maxX), cy + edgeOffset);
                 } else {
                     int overflow = minY - nextY;
-                    return new SceneTile(Math.min(minX + overflow - 1, maxX), cy - half - 1);
+                    return new SceneTile(Math.min(minX + overflow - 1, maxX), cy - edgeOffset);
                 }
             }
-            case 2: { // North edge (Y = cy + 4)
+            case 2: { // North edge (Y = cy + edgeOffset)
                 int nextX = px + step;
                 if (nextX >= minX && nextX <= maxX) {
-                    return new SceneTile(nextX, cy + half + 1);
+                    return new SceneTile(nextX, cy + edgeOffset);
                 } else if (nextX > maxX) {
                     int overflow = nextX - maxX;
-                    return new SceneTile(cx + half + 1, Math.max(maxY - (overflow - 1), minY));
+                    return new SceneTile(cx + edgeOffset, Math.max(maxY - (overflow - 1), minY));
                 } else {
                     int overflow = minX - nextX;
-                    return new SceneTile(cx - half - 1, Math.max(maxY - (overflow - 1), minY));
+                    return new SceneTile(cx - edgeOffset, Math.max(maxY - (overflow - 1), minY));
                 }
             }
-            default: { // East edge (X = cx + 4)
+            default: { // East edge (X = cx + edgeOffset)
                 int nextY = py - step;
                 if (nextY >= minY && nextY <= maxY) {
-                    return new SceneTile(cx + half + 1, nextY);
+                    return new SceneTile(cx + edgeOffset, nextY);
                 } else if (nextY < minY) {
                     int overflow = minY - nextY;
-                    return new SceneTile(Math.max(maxX - (overflow - 1), minX), cy - half - 1);
+                    return new SceneTile(Math.max(maxX - (overflow - 1), minX), cy - edgeOffset);
                 } else {
                     int overflow = nextY - maxY;
-                    return new SceneTile(Math.max(maxX - (overflow - 1), minX), cy + half + 1);
+                    return new SceneTile(Math.max(maxX - (overflow - 1), minX), cy + edgeOffset);
                 }
             }
         }
@@ -1351,45 +1393,77 @@ public class AraxxorFight {
     }
 
     /**
-     * The user's Acid Ball setup: stand on tile 3 or 5 (of 7, west to east) of his south side. The ball rolls
-     * from his centre toward the nearest of 8 directions and is 3 wide (centre +-1: tiles 3-5), so from there
-     * it always rolls straight south down the same line; the dodge is 2 tiles out (3 -> 1, 5 -> 7) and
-     * afterwards we come back. Home tile pooled / blocked -> the other one, then the same tiles on another
-     * side (nearest first). Not while enraged.
+     * Venom Blast rotation setup:
+     * - Every 6 regular attacks, Araxxor fires the Venom Blast.
+     * - By the time we get to the 6th attack (attack count >= 4), we position onto Tile 3 or Tile 5 of our chosen side (South by default).
+     * - When the Venom Blast is shot:
+     *   If we are on Tile 3 -> run to Tile 1 (outside corner).
+     *   If we are on Tile 5 -> run to Tile 7 (outside corner).
+     *   Never run across the middle!
+     * - After the venom blast has passed, return to Tile 3 or Tile 5 on the same side.
      */
     private Result acidBallHome(int tick, SceneTile player, SceneTile centre) {
         if (ctx.isEnraged() || ctx.getRuptura() != null || ctx.isAcidBallActive(tick)
                 || tick - lastRepositionTick < REPOSITION_COOLDOWN_TICKS || Rs2Player.isMoving()) {
             return null;
         }
-        // If we are already beside the boss in melee range, NEVER micro-position or twitch-move!
-        if (AraxxorHelpers.besideBoss(player, centre)) {
+
+        // Lock onto one side (South by default, or the current side):
+        if (homeSide < 0) {
+            homeSide = AraxxorHelpers.getBossSide(player, centre);
+        }
+
+        SceneTile tile3 = homeTile(centre, homeSide, -1);
+        SceneTile tile5 = homeTile(centre, homeSide, 1);
+
+        // If we are already on Tile 3 or Tile 5 of our home side, we are in the perfect position:
+        if (player.equals(tile3) || player.equals(tile5)) {
             return null;
         }
+
+        // We reposition to Tile 3 or 5 when:
+        // 1. Approaching the 6th regular attack (count >= 4):
+        // 2. OR when currently at an outside corner (Tile 1 or Tile 7) after the venom blast passed:
+        boolean approachingBlast = ctx.getRegularAttackCount() >= 4;
+        boolean atCorner = isCornerTile(player, centre, homeSide);
+
+        if (!approachingBlast && !atCorner) {
+            // Early attacks (1-3): if already beside boss, don't micro-position
+            if (AraxxorHelpers.besideBoss(player, centre)) {
+                return null;
+            }
+        }
+
         Set<SceneTile> danger = ctx.dangerTiles(tick, AraxxorConstants.CLEAVE_LAND_TICKS);
-        int[][] order = homeOrder(player, centre);
-        for (int[] home : order) {
-            if (homeTile(centre, home[0], home[1]).equals(player)) {
-                homeSide = home[0];
-                homeSign = home[1];
-                return null; // on a home tile
+
+        // Prefer the tile on our side that is clean and closer to player:
+        List<SceneTile> options = new ArrayList<>(List.of(tile3, tile5));
+        options.sort(Comparator.comparingInt(player::distanceTo));
+
+        for (SceneTile target : options) {
+            if (!danger.contains(target) && !onAcid(tick, target) && AraxxorHelpers.walkable(target)) {
+                lastRepositionTick = tick;
+                log.info("[araxxor] venom blast rotation — positioning to home tile {} ({} side) from {}",
+                        target, SIDE_NAMES[homeSide], player);
+                AraxxorHelpers.walkTo(ctx, target);
+                needsReattack = true;
+                return CLICKED;
             }
         }
-        for (int[] home : order) {
-            SceneTile tile = homeTile(centre, home[0], home[1]);
-            if (danger.contains(tile) || !AraxxorHelpers.walkable(tile)) {
-                continue;
-            }
-            homeSide = home[0];
-            homeSign = home[1];
-            lastRepositionTick = tick;
-            log.info("[araxxor] acid ball fight — to home tile {} ({} side, tile {}) from {}", tile,
-                    SIDE_NAMES[home[0]], home[1] < 0 ? 3 : 5, player);
-            AraxxorHelpers.walkTo(ctx, tile);
-            needsReattack = true;
-            return CLICKED;
-        }
+
         return null;
+    }
+
+    private static boolean isCornerTile(SceneTile player, SceneTile centre, int side) {
+        int half = AraxxorConstants.ARAXXOR_HALF_SIZE; // 3
+        int out = half + 1; // 4
+        int dx = player.getX() - centre.getX();
+        int dy = player.getY() - centre.getY();
+        if (side == 0 || side == 2) { // South or North
+            return Math.abs(dy) == out && Math.abs(dx) == half; // Tile 1 or Tile 7
+        } else { // West or East
+            return Math.abs(dx) == out && Math.abs(dy) == half; // Tile 1 or Tile 7
+        }
     }
 
     private static final String[] SIDE_NAMES = {"south", "west", "north", "east"};
@@ -1427,22 +1501,38 @@ public class AraxxorFight {
     }
 
     /**
-     * On a home tile (one off his centre line, in melee range): the tile 2 further out along the side —
-     * out of the ball's 3-wide line whichever neighbouring direction it picks. Null if not on one / blocked.
+     * When Venom Blast is shot:
+     * - If on Tile 3 (or left of centre): run to Tile 1 (outside corner).
+     * - If on Tile 5 (or right of centre): run to Tile 7 (outside corner).
+     * Always run to the outside corner of the boss! Never across the middle!
      */
     private SceneTile homeDodgeTile(SceneTile player, SceneTile centre) {
-        int out = AraxxorConstants.ARAXXOR_HALF_SIZE + 1;
+        int half = AraxxorConstants.ARAXXOR_HALF_SIZE; // 3
+        int out = half + 1; // 4
         int dx = player.getX() - centre.getX();
         int dy = player.getY() - centre.getY();
-        SceneTile tile;
-        if (Math.abs(dy) == out && Math.abs(dx) == 1) {
-            tile = player.offset(2 * dx, 0);
-        } else if (Math.abs(dx) == out && Math.abs(dy) == 1) {
-            tile = player.offset(0, 2 * dy);
+        SceneTile targetCorner;
+
+        // South side (dy == -out) or North side (dy == out):
+        if (Math.abs(dy) == out) {
+            if (dx <= 0) {
+                targetCorner = new SceneTile(centre.getX() - half, player.getY());
+            } else {
+                targetCorner = new SceneTile(centre.getX() + half, player.getY());
+            }
+        } else if (Math.abs(dx) == out) {
+            // West side (dx == -out) or East side (dx == out):
+            if (dy <= 0) {
+                targetCorner = new SceneTile(player.getX(), centre.getY() - half);
+            } else {
+                targetCorner = new SceneTile(player.getX(), centre.getY() + half);
+            }
         } else {
             return null;
         }
-        return ctx.getAcidPools().contains(tile) || !AraxxorHelpers.walkable(tile) ? null : tile;
+
+        int tick = AraxxorHelpers.tick();
+        return !onAcid(tick, targetCorner) && AraxxorHelpers.walkable(targetCorner) ? targetCorner : null;
     }
 
     /** In melee range on one of his sides (not a diagonal corner, which can't be meleed from). */

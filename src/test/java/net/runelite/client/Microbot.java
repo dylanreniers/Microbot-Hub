@@ -15,6 +15,7 @@ import net.runelite.client.plugins.microbot.banksbankstander.BanksBankStanderPlu
 import net.runelite.client.plugins.microbot.banksshopper.BanksShopperPlugin;
 import net.runelite.client.plugins.microbot.birdhouseruns.FornBirdhouseRunsPlugin;
 import net.runelite.client.plugins.microbot.cgprep.CgPrepPlugin;
+import net.runelite.client.plugins.microbot.cooking.AutoCookingPlugin;
 import net.runelite.client.plugins.microbot.dropyramidplunder.DroPyramidPlunderPlugin;
 import net.runelite.client.plugins.microbot.farmtreerun.FarmTreeRunPlugin;
 import net.runelite.client.plugins.microbot.housetab.HouseTabPlugin;
@@ -68,7 +69,8 @@ public class Microbot
 			VorkathPlugin.class,
 			NmzPlugin.class,
 			CustomMixologyPlugin.class,
-			DroPyramidPlunderPlugin.class
+			DroPyramidPlunderPlugin.class,
+			AutoCookingPlugin.class
 //			CgPrepPlugin.class
 	};
 

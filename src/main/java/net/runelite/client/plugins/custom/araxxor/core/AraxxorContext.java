@@ -79,6 +79,7 @@ public class AraxxorContext {
     private volatile int acidDripCastTick = -100;
 
     // --- Acid Ball ---
+    private volatile int regularAttackCount = 0;
     /** The band the rolling ball covers, and the tick it expires (cleared early when the ball despawns). */
     private volatile Set<SceneTile> acidBallTiles = new HashSet<>();
     private volatile int acidBallUntilTick = -1;
@@ -190,6 +191,7 @@ public class AraxxorContext {
         acidDripCastTick = -100;
         acidBallTiles = new HashSet<>();
         acidBallUntilTick = -1;
+        regularAttackCount = 0;
         cleaveTick = -100;
         cleaveTiles = new HashSet<>();
     }

@@ -64,7 +64,7 @@ import java.util.Set;
 @UnderDevelopment
 public class AraxxorPlugin extends Plugin {
 
-    public static final String version = "1.5.6";
+    public static final String version = "1.5.9";
 
     @Inject
     private Client client;
@@ -232,7 +232,13 @@ public class AraxxorPlugin extends Plugin {
             }
         } else if (event.getActor() == ctx.getBoss()) {
             switch (animation) {
+                case AraxxorConstants.ANIM_MELEE:
+                case AraxxorConstants.ANIM_RANGED_MAGIC:
+                    ctx.setRegularAttackCount(ctx.getRegularAttackCount() + 1);
+                    record("boss regular attack #" + ctx.getRegularAttackCount());
+                    break;
                 case AraxxorConstants.ANIM_ACID_DRIP:
+                    ctx.setRegularAttackCount(0);
                     ctx.setAcidDripCastTick(client.getTickCount());
                     record("acid drip incoming");
                     break;
@@ -240,6 +246,7 @@ public class AraxxorPlugin extends Plugin {
                     record("acid splatter incoming");
                     break;
                 case AraxxorConstants.ANIM_ACID_BALL:
+                    ctx.setRegularAttackCount(0);
                     onAcidBallCast();
                     break;
                 case AraxxorConstants.ANIM_ENRAGE_1:

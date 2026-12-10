@@ -81,6 +81,20 @@ public final class AraxxorHelpers {
         return false;
     }
 
+    private static volatile boolean useDirectMouse = false;
+
+    public static void setDirectMouse(boolean direct) {
+        useDirectMouse = direct;
+    }
+
+    public static void invoke(NewMenuEntry entry, Rectangle rectangle) {
+        if (useDirectMouse) {
+            Microbot.doInvokeQuick(entry, rectangle);
+        } else {
+            Microbot.doInvoke(entry, rectangle);
+        }
+    }
+
     /** Wields every piece of the setup's equipment that's in the inventory instantly via doInvokeQuick. */
     public static void switchTo(Rs2InventorySetup setup) {
         if (setup == null) {
@@ -96,7 +110,7 @@ public final class AraxxorHelpers {
         }
     }
 
-    /** Instantly wields/wears an inventory item via doInvokeQuick without mouse travel delay. */
+    /** Instantly wields/wears an inventory item without mouse travel delay. */
     public static boolean quickWield(int itemId) {
         Rs2ItemModel item = Rs2Inventory.get(itemId);
         if (item == null) {
@@ -105,7 +119,7 @@ public final class AraxxorHelpers {
         return quickUseItem(item, "Wield") || quickUseItem(item, "Wear");
     }
 
-    /** Instant interaction with an inventory item (Eat, Drink, Wield) via doInvokeQuick. */
+    /** Interaction with an inventory item (Eat, Drink, Wield) via natural flick or direct click. */
     public static boolean quickUseItem(Rs2ItemModel item, String action) {
         if (item == null) {
             return false;
@@ -113,20 +127,20 @@ public final class AraxxorHelpers {
         if (Rs2Tab.getCurrentTab() != InterfaceTab.INVENTORY) {
             Rs2Tab.switchTo(InterfaceTab.INVENTORY);
         }
-        return Boolean.TRUE.equals(Microbot.getClientThread().invoke((Supplier<Boolean>) () -> {
+        NewMenuEntry entry = Microbot.getClientThread().runOnClientThreadOptional(() -> {
             int slot = item.getSlot();
             Widget container = Microbot.getClient().getWidget(ComponentID.INVENTORY_CONTAINER);
             if (container == null || container.getChildren() == null) {
-                return false;
+                return null;
             }
             Widget[] children = container.getChildren();
             if (slot < 0 || slot >= children.length || children[slot] == null) {
-                return false;
+                return null;
             }
             Widget itemWidget = children[slot];
             String[] actions = itemWidget.getActions();
             if (actions == null) {
-                return false;
+                return null;
             }
             int identifier = -1;
             for (int i = 0; i < actions.length; i++) {
@@ -136,13 +150,9 @@ public final class AraxxorHelpers {
                 }
             }
             if (identifier == -1) {
-                return false;
+                return null;
             }
-            Rectangle bounds = itemWidget.getBounds();
-            if (bounds == null) {
-                bounds = new Rectangle(1, 1);
-            }
-            NewMenuEntry entry = new NewMenuEntry()
+            return new NewMenuEntry()
                     .option(action)
                     .param0(slot)
                     .param1(ComponentID.INVENTORY_CONTAINER)
@@ -150,9 +160,24 @@ public final class AraxxorHelpers {
                     .identifier(identifier)
                     .itemId(item.getId())
                     .target(item.getName() != null ? item.getName() : "");
-            Microbot.doInvokeQuick(entry, bounds);
-            return true;
-        }));
+        }).orElse(null);
+
+        if (entry == null) {
+            return false;
+        }
+
+        Rectangle bounds = Microbot.getClientThread().runOnClientThreadOptional(() -> {
+            int slot = item.getSlot();
+            Widget container = Microbot.getClient().getWidget(ComponentID.INVENTORY_CONTAINER);
+            if (container != null && container.getChildren() != null && slot >= 0 && slot < container.getChildren().length) {
+                Widget w = container.getChildren()[slot];
+                return w != null ? w.getBounds() : null;
+            }
+            return null;
+        }).orElse(new Rectangle(1, 1));
+
+        invoke(entry, bounds != null ? bounds : new Rectangle(1, 1));
+        return true;
     }
 
     /** True while we're attacking / walking to attack this NPC. Client thread read. */
@@ -163,18 +188,14 @@ public final class AraxxorHelpers {
         }).orElse(false));
     }
 
-    /** "Attack" on the specific NPC (instant click via doInvokeQuick on the client thread). */
+    /** "Attack" on the specific NPC (smooth gamer curve by default, or direct click if configured). */
     public static boolean attack(NPC npc) {
         if (npc == null) {
             return false;
         }
-        return Boolean.TRUE.equals(Microbot.getClientThread().invoke((Supplier<Boolean>) () -> {
+        NewMenuEntry entry = Microbot.getClientThread().runOnClientThreadOptional(() -> {
             String name = npc.getName();
-            Rectangle clickArea = Rs2UiHelper.clearActorClickArea(npc, name);
-            if (clickArea == null) {
-                clickArea = new Rectangle(1, 1);
-            }
-            NewMenuEntry entry = new NewMenuEntry()
+            return new NewMenuEntry()
                     .param0(0)
                     .param1(0)
                     .opcode(MenuAction.NPC_SECOND_OPTION.getId())
@@ -183,9 +204,17 @@ public final class AraxxorHelpers {
                     .target(name != null ? name : "")
                     .actor(npc)
                     .option("Attack");
-            Microbot.doInvokeQuick(entry, clickArea);
-            return true;
-        }));
+        }).orElse(null);
+        if (entry == null) {
+            return false;
+        }
+        Rectangle clickArea = Microbot.getClientThread().runOnClientThreadOptional(() -> {
+            Rectangle rect = Rs2UiHelper.clearActorClickArea(npc, npc.getName());
+            return rect != null ? rect : new Rectangle(1, 1);
+        }).orElse(new Rectangle(1, 1));
+
+        invoke(entry, clickArea != null ? clickArea : new Rectangle(1, 1));
+        return true;
     }
 
     /** "Attack" on the nearest NPC with this id (direct click on nearest, bypassing reachability BFS). */
@@ -205,6 +234,15 @@ public final class AraxxorHelpers {
         int ax = Math.abs(tile.getX() - centre.getX());
         int ay = Math.abs(tile.getY() - centre.getY());
         return (ax == half + 1 && ay <= half) || (ay == half + 1 && ax <= half);
+    }
+
+    /** Cardinally aligned with Araxxor at distance 1 or 2 (within halberd/attack range). */
+    public static boolean besideBossOrOuter(SceneTile tile, SceneTile centre) {
+        if (tile == null || centre == null) {
+            return false;
+        }
+        int dist = distanceToBoss(tile, centre);
+        return dist >= 1 && dist <= 2;
     }
 
     /** Our tile, read on the client thread. */
@@ -320,11 +358,11 @@ public final class AraxxorHelpers {
                     .identifier(0)
                     .itemId(-1)
                     .option("Walk here");
-            Microbot.doInvokeQuick(entry, new Rectangle(target.x, target.y, 1, 1));
+            invoke(entry, new Rectangle(target.x, target.y, 1, 1));
             return;
         }
 
-        // If off-screen, click minimap directly with doInvokeQuick (0ms, no mouse movement):
+        // If off-screen, click minimap directly with invoke:
         Microbot.getClientThread().runOnClientThreadOptional(() -> {
             Client client = Microbot.getClient();
             WorldPoint minimap = WorldPoint.fromScene(client.getTopLevelWorldView(), tile.getX(), tile.getY(),
@@ -339,7 +377,7 @@ public final class AraxxorHelpers {
                             .identifier(0)
                             .itemId(-1)
                             .option("Walk here");
-                    Microbot.doInvokeQuick(entry, new Rectangle(miniPoint.getX(), miniPoint.getY(), 1, 1));
+                    invoke(entry, new Rectangle(miniPoint.getX(), miniPoint.getY(), 1, 1));
                 }
             }
             return null;

@@ -53,6 +53,22 @@ public interface AraxxorConfig extends Config {
         }
     }
 
+    enum MouseStyle {
+        NATURAL("Natural (Fast Gamer Curves)"),
+        DIRECT("Direct (Instant Click)");
+
+        private final String label;
+
+        MouseStyle(String label) {
+            this.label = label;
+        }
+
+        @Override
+        public String toString() {
+            return label;
+        }
+    }
+
     enum CorpseChoice {
         HARVEST("Harvest"),
         DESTROY("Destroy");
@@ -171,6 +187,17 @@ public interface AraxxorConfig extends Config {
     )
     default boolean summonThrall() {
         return true;
+    }
+
+    @ConfigItem(
+            keyName = "mouseStyle",
+            name = "Mouse movement style",
+            description = "Natural uses fast, realistic human gamer mouse curves (~80ms flick) with zero teleportation. Direct uses instant clicks.",
+            section = fightSection,
+            position = 6
+    )
+    default MouseStyle mouseStyle() {
+        return MouseStyle.NATURAL;
     }
 
     // ---- Sustain ----
