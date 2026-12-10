@@ -20,7 +20,7 @@ import java.awt.*;
 @PluginDescriptor(
         name = PluginConstants.MOCROSOFT + "Nmz",
         description = "Plays the nightmare zone minigame",
-        authors = {"Mocrosoft"},
+        authors = { "Mocrosoft" },
         version = NmzPlugin.version,
         minClientVersion = "2.1.0",
         cardUrl = "https://chsami.github.io/Microbot-Hub/NmzPlugin/assets/card.png",
@@ -31,22 +31,24 @@ import java.awt.*;
 )
 @Slf4j
 public class NmzPlugin extends Plugin {
-    final static String version = "2.4.10";
-    @Inject
-    NmzScript nmzScript;
-    @Inject
-    PrayerPotionScript prayerPotionScript;
+    final static String version = "2.4.9";
     @Inject
     private NmzConfig config;
-    @Inject
-    private OverlayManager overlayManager;
-    @Inject
-    private NmzOverlay nmzOverlay;
 
     @Provides
     NmzConfig provideConfig(ConfigManager configManager) {
         return configManager.getConfig(NmzConfig.class);
     }
+
+    @Inject
+    private OverlayManager overlayManager;
+    @Inject
+    private NmzOverlay nmzOverlay;
+
+    @Inject
+    NmzScript nmzScript;
+    @Inject
+    PrayerPotionScript prayerPotionScript;
 
     @Override
     protected void startUp() throws AWTException {
