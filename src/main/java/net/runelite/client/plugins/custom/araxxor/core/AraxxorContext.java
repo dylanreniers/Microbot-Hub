@@ -109,6 +109,10 @@ public class AraxxorContext {
     private volatile boolean venomRefreshPending;
     /** Tick of the last movement click; attack waits a tick after a dodge so it doesn't cancel the walk. */
     private volatile int lastMoveTick = -100;
+    /** Tick the last kill's corpse appeared (post-kill start); -1 before the first kill. */
+    private volatile int lastKillTick = -1;
+    /** Tick of the last anti-venom dose (cave prep or fight); the fight trusts it for a while. */
+    private volatile int lastVenomTick = -1000;
     /** The last walk click: where it went and the tile we were on when it was sent (stuck-click detection). */
     private volatile SceneTile lastWalkTarget;
     private volatile SceneTile lastWalkFrom;
@@ -225,6 +229,8 @@ public class AraxxorContext {
         lastMoveTick = -100;
         lastWalkTarget = null;
         lastWalkFrom = null;
+        lastKillTick = -1;
+        lastVenomTick = -1000;
         lastAttackTick = -100;
         holdAttackUntilTick = -100;
     }

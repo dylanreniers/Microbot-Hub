@@ -2,6 +2,7 @@ package net.runelite.client.plugins.custom.araxxor;
 
 import lombok.extern.slf4j.Slf4j;
 import net.runelite.api.Skill;
+import net.runelite.api.gameval.VarPlayerID;
 import net.runelite.api.coords.WorldPoint;
 import net.runelite.client.plugins.custom.araxxor.constants.AraxxorConstants;
 import net.runelite.client.plugins.custom.araxxor.core.AraxxorContext;
@@ -14,6 +15,7 @@ import net.runelite.client.plugins.microbot.globval.enums.InterfaceTab;
 import net.runelite.client.plugins.microbot.util.Rs2InventorySetup;
 import net.runelite.client.plugins.microbot.util.bank.Rs2Bank;
 import net.runelite.client.plugins.microbot.util.camera.Rs2Camera;
+import net.runelite.client.plugins.microbot.util.combat.Rs2Combat;
 import net.runelite.client.plugins.microbot.util.dialogues.Rs2Dialogue;
 import net.runelite.client.plugins.microbot.util.grounditem.LootingParameters;
 import net.runelite.client.plugins.microbot.util.grounditem.Rs2GroundItem;
@@ -88,6 +90,7 @@ public class AraxxorTrip {
     public void postKill() {
         ctx.setPhase(AraxxorContext.Phase.POST_KILL);
         ctx.setKills(ctx.getKills() + 1);
+        ctx.setLastKillTick(AraxxorHelpers.tick());
         log.info("[araxxor] kill #{} done", ctx.getKills());
         Rs2Prayer.disableAllPrayers();
 
@@ -114,10 +117,28 @@ public class AraxxorTrip {
      */
     private void topUpHp() {
         for (int bite = 0; bite < 10 && Rs2Player.getHealthPercentage() < config.betweenKillsEatToPercent()
-                && !Rs2Inventory.getInventoryFood().isEmpty(); bite++) {
+                && !Rs2Inventory.getInventoryFood().isEmpty() && !respawned(); bite++) {
+            log.info("[araxxor] between kills: topping up ({}% HP)", (int) Rs2Player.getHealthPercentage());
             Rs2Player.eatAt(100, true);
             sleep(1_800, 2_000); // food delay; the next bite must see the healed HP
         }
+    }
+
+    /**
+     * Post-kill steps stop once he's back (the fight loop takes over), and Protect from Melee goes on shortly
+     * before: 2026-12-10 harvest + loot + top-up took 21 s and he hit us twice with prayers off.
+     */
+    private boolean respawned() {
+        if (ctx.getBoss() != null) {
+            log.info("[araxxor] Araxxor respawned — leaving the post-kill steps");
+            return true;
+        }
+        if (AraxxorHelpers.tick() - ctx.getLastKillTick() >= AraxxorConstants.RESPAWN_PRAYER_TICKS
+                && !Rs2Prayer.isPrayerActive(Rs2PrayerEnum.PROTECT_MELEE) && !Rs2Prayer.isOutOfPrayer()) {
+            log.info("[araxxor] respawn is close — Protect from Melee on");
+            Rs2Prayer.toggle(Rs2PrayerEnum.PROTECT_MELEE);
+        }
+        return false;
     }
 
     private boolean useCorpse(AraxxorConfig.CorpseChoice choice) {
@@ -147,7 +168,7 @@ public class AraxxorTrip {
                 false, false, new String[0]);
         long deadline = System.currentTimeMillis() + LOOT_MAX_MS;
         sleep(1_200, 1_800); // let any overflow land
-        while (System.currentTimeMillis() < deadline) {
+        while (System.currentTimeMillis() < deadline && !respawned()) {
             if (Rs2Inventory.isFull() && !Rs2Inventory.getInventoryFood().isEmpty()) {
                 Rs2Player.eatAt(100, true);
                 sleep(600, 900);
@@ -450,6 +471,10 @@ public class AraxxorTrip {
         Rs2ItemModel antiVenom = firstDosed(Rs2Potion.getAntiVenomVariants());
         if (antiVenom != null) {
             boolean drank = Rs2Inventory.interact(antiVenom, "Drink");
+            if (drank) {
+                ctx.setLastVenomTick(AraxxorHelpers.tick());
+                ctx.setVenomRefreshPending(false);
+            }
             log.info("[araxxor] cave prep: anti-venom ({}) -> {}", antiVenom.getName(), drank);
             sleep(1_200, 1_500);
         } else {
@@ -459,6 +484,13 @@ public class AraxxorTrip {
             Rs2Prayer.toggle(Rs2PrayerEnum.PROTECT_MELEE); // 1-arg: the 2-arg toggle can block for 10s
             boolean on = sleepUntil(() -> Rs2Prayer.isPrayerActive(Rs2PrayerEnum.PROTECT_MELEE), 2_000);
             log.info("[araxxor] cave prep: Protect from Melee -> {}", on);
+        }
+        // Auto retaliate walks us after any araxyte hitting us whenever we stand idle — straight across acid
+        // (2026-12-10 15:07:27 death). The fight clicks every attack itself.
+        if (Microbot.getVarbitPlayerValue(VarPlayerID.OPTION_NODEF) == 0) {
+            boolean off = Rs2Combat.setAutoRetaliate(false);
+            log.info("[araxxor] cave prep: auto retaliate off -> {}", off);
+            Rs2Tab.switchTo(InterfaceTab.INVENTORY);
         }
     }
 

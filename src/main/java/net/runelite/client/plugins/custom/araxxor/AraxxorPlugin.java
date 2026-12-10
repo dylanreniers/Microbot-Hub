@@ -64,7 +64,7 @@ import java.util.Set;
 @UnderDevelopment
 public class AraxxorPlugin extends Plugin {
 
-    public static final String version = "1.7.3";
+    public static final String version = "1.8.2";
 
     @Inject
     private Client client;

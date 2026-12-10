@@ -81,6 +81,8 @@ public final class AraxxorConstants {
      *  damage falls off per tile (70 at 0, 49 at 1, 28 at 2, 7 at 3). At 3 we were still caught (49 hit,
      *  2026-11-27): it closes a tile while our step is still landing. */
     public static final int RUPTURA_DANGER_DISTANCE = 4;
+    /** Protect from Melee back on this many ticks after a kill; he respawns ~22 ticks after it (2026-12-10). */
+    public static final int RESPAWN_PRAYER_TICKS = 18;
     /** Where to step to: at least this far from the ruptura. */
     public static final int RUPTURA_SAFE_DISTANCE = 5;
     /** Lure (user's method): run back once the ruptura is this close. It starts exploding the tick it steps
