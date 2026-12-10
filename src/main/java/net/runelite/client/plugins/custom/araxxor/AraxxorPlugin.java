@@ -64,7 +64,7 @@ import java.util.Set;
 @UnderDevelopment
 public class AraxxorPlugin extends Plugin {
 
-    public static final String version = "1.5.9";
+    public static final String version = "1.6.2";
 
     @Inject
     private Client client;
@@ -278,6 +278,7 @@ public class AraxxorPlugin extends Plugin {
      * both candidate directions count as danger.
      */
     private void onAcidBallCast() {
+        ctx().setAcidBallCastTick(client.getTickCount());
         Player me = client.getLocalPlayer();
         SceneTile centre = ctx().getBoss() == null ? null : SceneTile.of(ctx().getBoss().getLocalLocation());
         SceneTile player = me == null ? null : SceneTile.of(me.getLocalLocation());
