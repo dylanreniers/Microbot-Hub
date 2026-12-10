@@ -8,6 +8,7 @@ import net.runelite.api.MenuAction;
 import net.runelite.api.NPC;
 import net.runelite.api.Perspective;
 import net.runelite.api.Player;
+import net.runelite.api.Skill;
 import net.runelite.api.WorldView;
 import net.runelite.api.coords.LocalPoint;
 import net.runelite.api.coords.WorldArea;
@@ -322,10 +323,72 @@ public final class AraxxorHelpers {
         return from.distanceTo(target) <= range && from.hasLineOfSightTo(view, target);
     }
 
-    /** Whether the tile can be walked on (collision map), read on the client thread. */
+    /**
+     * Whether the tile can be walked on (collision map). The flags array is fetched from the client thread once
+     * per game tick: one hop per tile (each waits for a client frame, ~20 ms) made a drip-line search of 28
+     * tiles take ~600 ms (2026-12-10 13:31 log).
+     */
     public static boolean walkable(SceneTile tile) {
-        return Boolean.TRUE.equals(Microbot.getClientThread().runOnClientThreadOptional(() -> isWalkable(tile))
-                .orElse(false));
+        if (Microbot.getClient().isClientThread()) {
+            return isWalkable(tile);
+        }
+        int[][] flags = collisionFlags();
+        if (flags == null || tile.getX() < 0 || tile.getY() < 0
+                || tile.getX() >= flags.length || tile.getY() >= flags[tile.getX()].length) {
+            return false;
+        }
+        return (flags[tile.getX()][tile.getY()] & CollisionDataFlag.BLOCK_MOVEMENT_FULL) == 0;
+    }
+
+    private static volatile int[][] flagsCache;
+    private static volatile int flagsTick = -1;
+
+    private static int[][] collisionFlags() {
+        int tick = tick();
+        if (flagsCache == null || flagsTick != tick) {
+            flagsCache = Microbot.getClientThread().runOnClientThreadOptional(() -> {
+                WorldView view = Microbot.getClient().getTopLevelWorldView();
+                CollisionData[] maps = view.getCollisionMaps();
+                return maps == null ? null : maps[view.getPlane()].getFlags();
+            }).orElse(null);
+            flagsTick = tick;
+        }
+        return flagsCache;
+    }
+
+    /**
+     * Every skill's boosted and real level in one client-thread hop. Each Rs2Player level read is a hop of its
+     * own: the combat-potion check alone made ~40 of them, so every idle fight pass took ~900 ms (2026-12-10).
+     */
+    public static Levels levels() {
+        return Microbot.getClientThread().runOnClientThreadOptional(() -> {
+            Client client = Microbot.getClient();
+            return new Levels(client.getBoostedSkillLevels().clone(), client.getRealSkillLevels().clone());
+        }).orElse(null);
+    }
+
+    /** A snapshot of skill levels, indexed like the client's arrays (by {@link Skill#ordinal()}). */
+    public static final class Levels {
+        private final int[] boosted;
+        private final int[] real;
+
+        private Levels(int[] boosted, int[] real) {
+            this.boosted = boosted;
+            this.real = real;
+        }
+
+        public int boosted(Skill skill) {
+            return boosted[skill.ordinal()];
+        }
+
+        public int real(Skill skill) {
+            return real[skill.ordinal()];
+        }
+
+        public int hpPercent() {
+            int max = real(Skill.HITPOINTS);
+            return max <= 0 ? 100 : boosted(Skill.HITPOINTS) * 100 / max;
+        }
     }
 
     /** Client thread only. */
@@ -349,6 +412,8 @@ public final class AraxxorHelpers {
      */
     public static void walkTo(AraxxorContext ctx, SceneTile tile) {
         ctx.setLastMoveTick(tick());
+        ctx.setLastWalkFrom(playerTile());
+        ctx.setLastWalkTarget(tile);
         Target target = Microbot.getClientThread().runOnClientThreadOptional(() -> canvasTarget(tile)).orElse(null);
         if (target != null) {
             NewMenuEntry entry = new NewMenuEntry()

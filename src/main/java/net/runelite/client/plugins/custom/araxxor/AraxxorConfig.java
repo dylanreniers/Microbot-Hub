@@ -221,6 +221,14 @@ public interface AraxxorConfig extends Config {
         return 40;
     }
 
+    @Range(min = 10, max = 100)
+    @ConfigItem(keyName = "betweenKillsEatToPercent", name = "Between kills: eat to HP %",
+            description = "While waiting for Araxxor to respawn, eat until HP is at least this percentage",
+            section = sustainSection, position = 1)
+    default int betweenKillsEatToPercent() {
+        return 80;
+    }
+
     @Range(min = 5, max = 90)
     @ConfigItem(keyName = "drinkPrayerAt", name = "Drink prayer at", description = "Drink a prayer potion at or below these prayer points",
             section = sustainSection, position = 2)

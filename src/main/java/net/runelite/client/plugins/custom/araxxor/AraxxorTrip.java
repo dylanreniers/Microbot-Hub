@@ -100,11 +100,24 @@ public class AraxxorTrip {
         if (choice == AraxxorConfig.CorpseChoice.HARVEST) {
             loot();
         }
+        topUpHp();
 
         AraxxorContext.Phase next = nextPhase();
         log.info("[araxxor] after kill #{}: {} food, {} prayer doses, task left {} -> {}", ctx.getKills(),
                 Rs2Inventory.getInventoryFood().size(), prayerDoses(), Rs2Slayer.getSlayerTaskSize(), next);
         ctx.setPhase(next);
+    }
+
+    /**
+     * Eat to the between-kills HP target BEFORE the food check: the check used to count food the top-up then
+     * ate (2026-12-10: 6 food -> stay -> ate 3 -> next kill started with 3 and ran out).
+     */
+    private void topUpHp() {
+        for (int bite = 0; bite < 10 && Rs2Player.getHealthPercentage() < config.betweenKillsEatToPercent()
+                && !Rs2Inventory.getInventoryFood().isEmpty(); bite++) {
+            Rs2Player.eatAt(100, true);
+            sleep(1_800, 2_000); // food delay; the next bite must see the healed HP
+        }
     }
 
     private boolean useCorpse(AraxxorConfig.CorpseChoice choice) {
@@ -210,6 +223,13 @@ public class AraxxorTrip {
 
     private boolean runTrip(boolean finishing) {
         Rs2Prayer.disableAllPrayers();
+        // An escape mid-minion leaves the crossbow on, and the bank's melee-setup load then fails on it
+        // ("bank short: Rune crossbow", 2026-12-10 13:53).
+        if (AraxxorHelpers.needsSwitch(ctx.getMeleeSetup())) {
+            log.info("[araxxor] putting the melee setup back on before leaving");
+            AraxxorHelpers.switchTo(ctx.getMeleeSetup());
+            sleep(600, 900);
+        }
 
         if (ctx.isDirectToLair() && !finishing) {
             ctx.setDirectToLair(false);

@@ -146,7 +146,9 @@ public class AraxxorScript extends AbstractScript {
         long now = System.currentTimeMillis();
         lastPassEndMs = now;
         if (now - start >= SLOW_PASS_LOG_MS && context.getPhase() == AraxxorContext.Phase.FIGHT) {
-            log.warn("[araxxor] pass took {} ms (the action logged just before blocked)", now - start);
+            String steps = fight == null ? "" : fight.slowSteps();
+            log.warn("[araxxor] pass took {} ms ({})", now - start,
+                    steps.isEmpty() ? "the action logged just before blocked" : "slow steps: " + steps);
         }
     }
 

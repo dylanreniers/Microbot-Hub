@@ -60,12 +60,16 @@ public class AraxxorContext {
     private final Map<NPC, Integer> minionMovedTick = new ConcurrentHashMap<>();
     /** The ruptura we already ran back from (attacking waits until it's gone). */
     private volatile NPC rupturaRanFrom;
+    /** Tick the current ruptura started exploding (anim); -100 while it hasn't. Its hit lands a tick later. */
+    private volatile int rupturaExplodeTick = -100;
     /** Unhatched eggs: tile -> egg id. */
     private final Map<SceneTile, Integer> eggs = new ConcurrentHashMap<>();
     /** Every egg / hatch tile seen in this lair: the ring the eggs hatch round, clockwise. */
     private final Set<SceneTile> eggRing = ConcurrentHashMap.newKeySet();
     /** Where the last araxyte hatched; null before the first hatch of a kill. */
     private volatile SceneTile lastHatchTile;
+    /** Tick of the last hatch; the next special comes ~21 ticks after it. */
+    private volatile int lastHatchTick = -100;
     /** Id of this kill's first araxyte (acidic first = an Acid Ball fight); null before the first hatch. */
     private volatile Integer firstHatchId;
 
@@ -105,6 +109,9 @@ public class AraxxorContext {
     private volatile boolean venomRefreshPending;
     /** Tick of the last movement click; attack waits a tick after a dodge so it doesn't cancel the walk. */
     private volatile int lastMoveTick = -100;
+    /** The last walk click: where it went and the tile we were on when it was sent (stuck-click detection). */
+    private volatile SceneTile lastWalkTarget;
+    private volatile SceneTile lastWalkFrom;
     /** Tick of the last attack click on Araxxor: a move after it means we must click him again. */
     private volatile int lastAttackTick = -100;
     /** No attack click before this tick (after the drip step-back he must walk onto the pools first). */
@@ -183,7 +190,9 @@ public class AraxxorContext {
         acidic = null;
         ruptura = null;
         rupturaRanFrom = null;
+        rupturaExplodeTick = -100;
         lastHatchTile = null;
+        lastHatchTick = -100;
         firstHatchId = null;
         playerSwingTick = -100;
         minionTiles.clear();
@@ -214,6 +223,8 @@ public class AraxxorContext {
         directToLair = false;
         venomRefreshPending = false;
         lastMoveTick = -100;
+        lastWalkTarget = null;
+        lastWalkFrom = null;
         lastAttackTick = -100;
         holdAttackUntilTick = -100;
     }

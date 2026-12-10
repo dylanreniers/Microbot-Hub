@@ -64,7 +64,7 @@ import java.util.Set;
 @UnderDevelopment
 public class AraxxorPlugin extends Plugin {
 
-    public static final String version = "1.6.2";
+    public static final String version = "1.7.3";
 
     @Inject
     private Client client;
@@ -141,6 +141,7 @@ public class AraxxorPlugin extends Plugin {
         } else if (npc == ctx.getRuptura()) {
             ctx.setRuptura(null);
             ctx.setRupturaRanFrom(null);
+            ctx.setRupturaExplodeTick(-100);
             record("ruptura gone");
         } else if (npc.getId() == AraxxorConstants.ARAXXOR_CORPSE_ID) {
             ctx.setCorpsePresent(false);
@@ -185,6 +186,7 @@ public class AraxxorPlugin extends Plugin {
             case AraxxorConstants.RUPTURA_ID:
                 if (ctx.getRuptura() != npc) {
                     ctx.setRuptura(npc);
+                    ctx.setRupturaExplodeTick(-100);
                     onHatch(npc, "ruptura");
                 }
                 break;
@@ -207,6 +209,7 @@ public class AraxxorPlugin extends Plugin {
         SceneTile tile = SceneTile.of(npc.getLocalLocation());
         if (tile != null) {
             ctx().setLastHatchTile(tile);
+            ctx().setLastHatchTick(client.getTickCount());
             if (ctx().getFirstHatchId() == null) {
                 ctx().setFirstHatchId(npc.getId());
             }
@@ -267,6 +270,7 @@ public class AraxxorPlugin extends Plugin {
                     break;
             }
         } else if (event.getActor() == ctx.getRuptura() && animation == AraxxorConstants.ARAXYTE_EXPLODE_ANIM) {
+            ctx.setRupturaExplodeTick(client.getTickCount());
             record("ruptura exploding at " + SceneTile.of(event.getActor().getLocalLocation()));
         }
     }
@@ -432,7 +436,8 @@ public class AraxxorPlugin extends Plugin {
             Player me = client.getLocalPlayer();
             SceneTile tile = SceneTile.of(me.getLocalLocation());
             record("hit " + event.getHitsplat().getAmount() + " type=" + event.getHitsplat().getHitsplatType()
-                    + " at " + tile + (ctx().getAcidPools().contains(tile) ? " (on acid)" : ""));
+                    + " at " + tile + (ctx().getAcidPools().contains(tile) ? " (on acid)" : "")
+                    + " hp " + client.getBoostedSkillLevel(Skill.HITPOINTS) + "/" + client.getRealSkillLevel(Skill.HITPOINTS));
         }
     }
 
