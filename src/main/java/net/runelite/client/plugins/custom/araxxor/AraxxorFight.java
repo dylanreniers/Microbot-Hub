@@ -236,6 +236,8 @@ public class AraxxorFight {
     private int lastMinionAttackTick = -100;
     private int lastBallDodgeTick = -100;
     private boolean acidBallDodged = false;
+    /** The Acid Ball cast we last dodged. */
+    private int ballDodgeCast = -100;
     private int acidBallDodgeTick = -100;
     private SceneTile lastSeenTile;
     private int stillSinceTick = -100;
@@ -278,6 +280,7 @@ public class AraxxorFight {
         stepUnderSide = -1;
         acidBallDodged = false;
         acidBallDodgeTick = -100;
+        ballDodgeCast = -100;
         stuckUntil.clear();
         escapeTarget = null;
     }
@@ -373,8 +376,10 @@ public class AraxxorFight {
      */
     private boolean walkPending(int tick, SceneTile player) {
         SceneTile target = ctx.getLastWalkTarget();
+        // Only a pool / blast at the target cancels it — not the Acid Ball's provisional band, which covered
+        // the dodge corner and let an attack click stop the dodge (15:19:12, 18 damage).
         return target != null && !target.equals(player) && tick - ctx.getLastMoveTick() <= STUCK_TICKS
-                && !danger(tick).contains(target);
+                && !onAcid(tick, target) && !inBlast(target);
     }
 
     private boolean inBlast(SceneTile tile) {
@@ -1145,7 +1150,10 @@ public class AraxxorFight {
     private Result dodge(int tick, SceneTile player, SceneTile centre) {
         // Acid Ball (Venom Blast) dodge: single click to outside corner upon cast:
         int ballCast = ctx.getAcidBallCastTick();
-        if (ballCast > 0 && tick - ballCast <= 3 && !acidBallDodged) {
+        // One dodge per cast. The old "already dodged" flag was only reset by the walk home, which never runs
+        // when we're already on the home tile — the next ball wasn't dodged at all (15:19:37, 17 damage).
+        if (ballCast > 0 && tick - ballCast <= 3 && ballCast != ballDodgeCast) {
+            ballDodgeCast = ballCast;
             acidBallDodged = true;
             acidBallDodgeTick = tick;
             return dodgeAcidBall(player, centre);
@@ -1512,7 +1520,11 @@ public class AraxxorFight {
                         // away from it, never past it
                         && (tile.getX() - px) * (px - rt.getX()) + (tile.getY() - py) * (py - rt.getY()) >= 0
                         && !isStuck(tick, tile),
-                Comparator.<SceneTile>comparingInt(tile -> -tile.distanceTo(rt)) // as far as we can get
+                // Far enough first, then next to Araxxor: out of melee range his ranged attack goes through
+                // Protect from Melee (9-tile escapes cost 19 and 22, 15:20:24 / 15:27:57). Then farthest.
+                Comparator.<SceneTile>comparingInt(tile -> tile.distanceTo(rt) >= RUPTURA_ESCAPE_GAP ? 0 : 1)
+                        .thenComparingInt(tile -> AraxxorHelpers.besideBoss(tile, ctx.getBossCentre()) ? 0 : 1)
+                        .thenComparingInt(tile -> -tile.distanceTo(rt))
                         .thenComparingInt(tile -> danger.contains(tile) ? 1 : 0)
                         .thenComparingInt(player::distanceTo));
         if (run == null) {
@@ -1646,7 +1658,10 @@ public class AraxxorFight {
         return AraxxorHelpers.findTile(player, SHOOT_SEARCH_RADIUS, danger,
                 tile -> !onAcid(tick, tile) && (centre == null || AraxxorHelpers.distanceToBoss(tile, centre) >= 1)
                         && AraxxorHelpers.canShootFrom(tile, minion, AraxxorConstants.RANGED_ATTACK_RANGE),
-                Comparator.<SceneTile>comparingInt(tile -> poolsOnPath(player, tile, danger))
+                // Next to Araxxor first: out of melee range his ranged attack goes through Protect from Melee
+                // (shooting from (43,50) and (33,53) cost 17 and 20, 15:18:31 / 15:27:01).
+                Comparator.<SceneTile>comparingInt(tile -> AraxxorHelpers.besideBoss(tile, centre) ? 0 : 1)
+                        .thenComparingInt(tile -> poolsOnPath(player, tile, danger))
                         .thenComparingInt(player::distanceTo));
     }
 
