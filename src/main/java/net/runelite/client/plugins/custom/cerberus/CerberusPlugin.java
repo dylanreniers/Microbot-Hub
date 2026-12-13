@@ -69,7 +69,7 @@ import java.util.WeakHashMap;
 @UnderDevelopment
 public class CerberusPlugin extends Plugin {
 
-    public static final String version = "0.3.6";
+    public static final String version = "0.6.0";
 
     /** Ticks to wait for a clicked prayer to show as active before clicking it again. A click can take two
      *  ticks to land (shared input lock); re-clicking sooner would toggle it back off once both land. */

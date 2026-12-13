@@ -3,6 +3,8 @@ package net.runelite.client.plugins.custom.cerberus.constants;
 import net.runelite.api.coords.WorldPoint;
 import net.runelite.client.plugins.microbot.util.prayer.Rs2PrayerEnum;
 
+import java.util.List;
+
 /** Cerberus ids and timings. Ids/timings not on the wiki were supplied from in-game observation. */
 public final class CerberusConstants {
 
@@ -71,7 +73,15 @@ public final class CerberusConstants {
     public static final WorldPoint KEY_MASTER_TILE = new WorldPoint(1310, 1250, 0);
     public static final String KEY_MASTER_NAME = "Key Master";
     public static final String IRON_WINCH_NAME = "Iron Winch";
+    /** Flame wall across the lair entrance; while it burns, walking can't reach her. */
+    public static final int LAIR_FLAMES_ID = 23105;
+    /** The flames' menu option that walks straight through them. */
+    public static final String LAIR_FLAMES_ACTION = "Quick Pass";
     public static final String HOUSE_TABLET = "Teleport to house";
+    /** Scroll that lands right beside the Key Master (1310,1250). */
+    public static final int KEY_MASTER_TELEPORT = 13249;
+    /** The scroll's teleport option, lower-case; whichever of these the item actually has is used. */
+    public static final List<String> KEY_MASTER_TELEPORT_ACTIONS = List.of("teleport", "read");
     public static final String RING_OF_DUELING = "Ring of dueling";
     public static final String FEROX_ENCLAVE = "Ferox Enclave";
     /** We're in a lair room when Cerberus is within this many tiles (her rooms are in scene range of the

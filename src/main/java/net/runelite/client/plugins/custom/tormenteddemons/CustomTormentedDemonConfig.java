@@ -64,6 +64,18 @@ public interface CustomTormentedDemonConfig extends Config {
         return true;
     }
 
+    @ConfigItem(
+            keyName = "logoutWhenTaskDone",
+            name = "Log Out When Task Done",
+            description = "When your slayer task is finished (after looting the last kill): house -> jewellery box "
+                    + "to Ferox Enclave, log out and stop the plugin. Off-task killing is unaffected.",
+            section = generalSettings,
+            position = 3
+    )
+    default boolean logoutWhenTaskDone() {
+        return false;
+    }
+
     @ConfigSection(
             name = "Tormented Demon Settings",
             description = "Settings for Tormented Demon boss helper",

@@ -7,6 +7,7 @@ import net.runelite.api.Player;
 import net.runelite.api.Skill;
 import net.runelite.api.TileItem;
 import net.runelite.api.coords.WorldPoint;
+import net.runelite.api.gameval.VarPlayerID;
 import net.runelite.client.game.ItemStats;
 import net.runelite.client.plugins.microbot.Microbot;
 import net.runelite.client.plugins.microbot.Script;
@@ -53,6 +54,8 @@ public class CustomTormentedDemonScript extends Script {
     private HeadIcon currentOverheadIcon = null;
     public Rs2NpcModel currentTarget;
     private boolean lootAttempted = false;
+    /** A slayer task count above 0 was seen this run (see {@link #isSlayerTaskDone()}). */
+    private boolean slayerTaskSeen = false;
     private String lastChatMessage = "";
 
     /** Set by the plugin's chat listener when the game reports the light creature is too far to be used. */
@@ -160,6 +163,7 @@ public class CustomTormentedDemonScript extends Script {
         bankingStep = BankingStep.TELE_HOUSE_TO_FEROX;
         travelStep = TravelStep.CLIMB_ROCKS;
         setupsResolved = false;
+        slayerTaskSeen = Microbot.getVarbitPlayerValue(VarPlayerID.SLAYER_COUNT) > 0;
         Microbot.enableAutoRunOn = false;
         isRunning = true;
 
@@ -648,6 +652,10 @@ public class CustomTormentedDemonScript extends Script {
                 }
                 lootAttempted = true;
                 killCount++;
+                if (config.logoutWhenTaskDone() && isSlayerTaskDone()) {
+                    finishTask(config);
+                    return;
+                }
             }
 
             // Before committing to another kill, bail out if we're out of food or prayer potions. Starting a
@@ -1234,6 +1242,34 @@ public class CustomTormentedDemonScript extends Script {
         if (Rs2Inventory.hasItem("Butterfly jar")) {
             Rs2Inventory.dropAll("Butterfly jar");
         }
+    }
+
+    /**
+     * True once a slayer task seen earlier this run has reached 0 kills left. Requiring a non-zero count
+     * first keeps off-task killing (count already 0, or another monster's task) from logging out.
+     */
+    private boolean isSlayerTaskDone() {
+        int left = Microbot.getVarbitPlayerValue(VarPlayerID.SLAYER_COUNT);
+        if (left > 0) {
+            slayerTaskSeen = true;
+            return false;
+        }
+        return slayerTaskSeen;
+    }
+
+    /** Slayer task finished: POH -> jewellery box to Ferox Enclave, log out and stop the plugin. */
+    private void finishTask(CustomTormentedDemonConfig config) {
+        logOnceToChat("Slayer task complete — teleporting to Ferox Enclave and logging out.");
+        currentTarget = null;
+        disableAllPrayers();
+        if (teleportToHouse(config) && PohTeleports.useJewelleryBox(JewelleryLocationEnum.FEROX_ENCLAVE)) {
+            sleepUntil(() -> !PohTeleports.isInHouse(), 8000);
+        } else {
+            logOnceToChat("Couldn't reach Ferox Enclave — logging out where we are.");
+        }
+        Rs2Player.logout();
+        sleepUntil(() -> !Microbot.isLoggedIn(), 10000);
+        Microbot.stopPlugin(CustomTormentedDemonPlugin.class);
     }
 
     /** Abandons the current fight and kicks off the FULL_AUTO restock trip (POH -> Ferox -> bank -> back). */

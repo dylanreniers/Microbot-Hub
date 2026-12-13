@@ -35,6 +35,23 @@ public interface CerberusConfig extends Config {
         }
     }
 
+    /** How to get from the bank back to the Key Master. */
+    enum LairTravel {
+        WALK("House tablet + walk"),
+        SCROLL("Key master teleport");
+
+        private final String label;
+
+        LairTravel(String label) {
+            this.label = label;
+        }
+
+        @Override
+        public String toString() {
+            return label;
+        }
+    }
+
     @ConfigSection(
             name = "Prayer",
             description = "Protection and offensive prayers",
@@ -44,7 +61,7 @@ public interface CerberusConfig extends Config {
 
     @ConfigSection(
             name = "Fight",
-            description = "Lava dodging, the no-ghosts strategy and thralls",
+            description = "Lava dodging, the no-ghosts strategy, thralls and the special attack",
             position = 1
     )
     String fightSection = "fight";
@@ -67,7 +84,7 @@ public interface CerberusConfig extends Config {
             keyName = "resupplySetup",
             name = "Inventory setup",
             description = "Setup loaded at the Ferox bank. Needs a ring of dueling (worn or in the inventory) "
-                    + "and 'Teleport to house' tablets (house in Taverley).",
+                    + "and 'Teleport to house' tablets (house in Taverley) or Key master teleport scrolls.",
             section = resupplySection,
             position = 0
     )
@@ -76,12 +93,36 @@ public interface CerberusConfig extends Config {
     }
 
     @ConfigItem(
+            keyName = "lairTravel",
+            name = "Travel to lair",
+            description = "House tablet 'Outside' (Taverley) and walk through the crawl tunnel, or read a Key "
+                    + "master teleport scroll straight to the Key Master (falls back to the tablet if none left)",
+            section = resupplySection,
+            position = 1
+    )
+    default LairTravel lairTravel() {
+        return LairTravel.WALK;
+    }
+
+    @ConfigItem(
+            keyName = "stopWhenTaskDone",
+            name = "Stop when task is done",
+            description = "Once the slayer task is finished (after looting the last kill): ring of dueling to "
+                    + "Ferox Enclave, log out and stop the plugin",
+            section = resupplySection,
+            position = 4
+    )
+    default boolean stopWhenTaskDone() {
+        return true;
+    }
+
+    @ConfigItem(
             keyName = "minPrayerPoints",
             name = "Min prayer points",
             description = "Resupply before the next kill when current prayer + all prayer doses/moths in the "
                     + "inventory is at or below this",
             section = resupplySection,
-            position = 1
+            position = 2
     )
     default int minPrayerPoints() {
         return 200;
@@ -92,7 +133,7 @@ public interface CerberusConfig extends Config {
             name = "Min hitpoints",
             description = "Resupply before the next kill when current HP + all food in the inventory is below this",
             section = resupplySection,
-            position = 2
+            position = 3
     )
     default int minHitpoints() {
         return 120;
@@ -168,6 +209,30 @@ public interface CerberusConfig extends Config {
     )
     default boolean summonThrall() {
         return false;
+    }
+
+    @ConfigItem(
+            keyName = "useSpecialAttack",
+            name = "Use special attack",
+            description = "Spec with the equipped weapon: from the start of the fight, or from attack 14 "
+                    + "(when we start attacking again) with the no-ghosts strategy",
+            section = fightSection,
+            position = 4
+    )
+    default boolean useSpecialAttack() {
+        return false;
+    }
+
+    @Range(min = 1, max = 100)
+    @ConfigItem(
+            keyName = "specEnergy",
+            name = "Spec energy %",
+            description = "Special attack energy the equipped weapon's spec costs; specs while at least this much is left",
+            section = fightSection,
+            position = 5
+    )
+    default int specEnergy() {
+        return 50;
     }
 
     @Range(min = 1, max = 99)

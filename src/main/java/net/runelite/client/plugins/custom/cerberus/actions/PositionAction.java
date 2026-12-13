@@ -6,6 +6,7 @@ import net.runelite.api.coords.WorldPoint;
 import net.runelite.client.plugins.custom.cerberus.constants.CerberusConstants;
 import net.runelite.client.plugins.microbot.Microbot;
 import net.runelite.client.plugins.microbot.api.npc.models.Rs2NpcModel;
+import net.runelite.client.plugins.microbot.api.tileobject.models.Rs2TileObjectModel;
 import net.runelite.client.plugins.microbot.util.player.Rs2Player;
 import net.runelite.client.plugins.microbot.util.tile.Rs2Tile;
 import net.runelite.client.plugins.microbot.util.walker.Rs2Walker;
@@ -51,6 +52,11 @@ public class PositionAction implements CerberusAction {
         WorldPoint spot = center.dx(ctx.getSideOffset());
         if (player.equals(spot) || !state.claimClick()) {
             return spot;
+        }
+        Rs2TileObjectModel flames = LairFlames.blocking(player, center);
+        if (flames != null) {
+            LairFlames.quickPass(flames); // walking can't get through; next tick walks on from the far side
+            return "quick-pass";
         }
         log.info("[cerberus] moving beside Cerberus to {}", spot);
         Rs2Walker.walkFastCanvas(spot);

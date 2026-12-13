@@ -5,6 +5,7 @@ import net.runelite.api.EquipmentInventorySlot;
 import net.runelite.api.Skill;
 import net.runelite.api.coords.WorldPoint;
 import net.runelite.api.gameval.VarPlayerID;
+import net.runelite.client.plugins.custom.cerberus.CerberusConfig;
 import net.runelite.client.plugins.custom.cerberus.CerberusSupplies;
 import net.runelite.client.plugins.custom.cerberus.constants.CerberusConstants;
 import net.runelite.client.plugins.microbot.Microbot;
@@ -24,6 +25,7 @@ import net.runelite.client.plugins.shared.FeroxService;
 
 import javax.inject.Inject;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
@@ -38,7 +40,8 @@ import static net.runelite.client.plugins.microbot.util.Global.sleepUntil;
  * <ol>
  *   <li>If supplies are low: ring of dueling -> Ferox Enclave, drink from the pool, load the resupply
  *       inventory setup at the bank.</li>
- *   <li>House tablet "Outside" (Taverley), walk to the Key Master, "Listen" to learn which of the north /
+ *   <li>House tablet "Outside" (Taverley) and walk to the Key Master — or read a Key master teleport
+ *       scroll, per config — then "Listen" to learn which of the north /
  *       east / west caves has no adventurers, "Turn" that cave's Iron Winch, (no-ghosts) switch auto-retaliate
  *       off, drink stat-boosting potions,
  *       and run north from the entrance until Cerberus is close ({@code PositionAction} then takes us
@@ -118,12 +121,13 @@ public class RestockAction implements CerberusAction {
                 return false;
             }
         }
-        return teleportOutsideHouse() && walkToKeyMaster() && enterFreeLair(state);
+        return travelToKeyMaster(state) && walkToKeyMaster() && enterFreeLair(state);
     }
 
     // ---- Ferox ---------------------------------------------------------------------------------
 
-    private boolean teleportToFerox() {
+    /** Also used by {@link TaskDoneAction} to leave once the slayer task is finished. */
+    static boolean teleportToFerox() {
         if (FeroxService.isNearFerox()) {
             return true;
         }
@@ -201,6 +205,36 @@ public class RestockAction implements CerberusAction {
     }
 
     // ---- Back to the lair ----------------------------------------------------------------------
+
+    private boolean travelToKeyMaster(CerberusState state) {
+        if (state.config().lairTravel() == CerberusConfig.LairTravel.SCROLL) {
+            if (Rs2Inventory.hasItem(CerberusConstants.KEY_MASTER_TELEPORT)) {
+                return readKeyMasterScroll();
+            }
+            log.warn("[cerberus] no Key master teleport scroll left — falling back to the house tablet");
+        }
+        return teleportOutsideHouse();
+    }
+
+    private boolean readKeyMasterScroll() {
+        Rs2ItemModel scroll = Rs2Inventory.get(CerberusConstants.KEY_MASTER_TELEPORT);
+        String[] actions = scroll == null ? null : scroll.getInventoryActions();
+        String action = actions == null ? null : Arrays.stream(actions)
+                .filter(a -> a != null && CerberusConstants.KEY_MASTER_TELEPORT_ACTIONS.contains(a.toLowerCase(Locale.ROOT)))
+                .findFirst().orElse(null);
+        log.info("[cerberus] key master teleport scroll: '{}' (options {})", action, Arrays.toString(actions));
+        if (action == null || !Rs2Inventory.interact(scroll, action)) {
+            log.error("[cerberus] could not use the Key master teleport scroll");
+            return false;
+        }
+        if (!sleepUntil(() -> Rs2Player.getWorldLocation().distanceTo(CerberusConstants.KEY_MASTER_TILE) <= 10,
+                TELEPORT_TIMEOUT_MS)) {
+            log.error("[cerberus] key master scroll didn't teleport us");
+            return false;
+        }
+        sleep(1200, 1800);
+        return true;
+    }
 
     private boolean teleportOutsideHouse() {
         log.info("[cerberus] house tablet -> outside (Taverley)");
@@ -291,6 +325,9 @@ public class RestockAction implements CerberusAction {
             if (here.distanceTo(target) <= 2) {
                 break;
             }
+            if (passFlames(here, target)) {
+                continue;
+            }
             WorldPoint step = here.dy(Math.min(MINIMAP_STEP_TILES, Math.max(1, target.getY() - here.getY())));
             Rs2Walker.walkMiniMap(step);
             sleepUntil(() -> Rs2Player.getWorldLocation().distanceTo(step) <= 1 || bossNearby(), 6000);
@@ -301,6 +338,21 @@ public class RestockAction implements CerberusAction {
                     Rs2Player.getWorldLocation());
             return false;
         }
+        return true;
+    }
+
+    /** If burning flames lie between us and the boss, quick-pass them and wait until we're through. */
+    private boolean passFlames(WorldPoint here, WorldPoint target) {
+        Rs2TileObjectModel flames = LairFlames.blocking(here, target);
+        if (flames == null || !LairFlames.quickPass(flames)) {
+            return false;
+        }
+        int flameY = flames.getWorldLocation().getY();
+        if (!sleepUntil(() -> Rs2Player.getWorldLocation().getY() > flameY, 8000)) {
+            log.warn("[cerberus] quick-passed the flames but we're still south of them (at {})",
+                    Rs2Player.getWorldLocation());
+        }
+        sleep(300, 600);
         return true;
     }
 

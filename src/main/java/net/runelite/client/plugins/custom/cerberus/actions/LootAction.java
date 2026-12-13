@@ -81,6 +81,12 @@ public class LootAction implements CerberusAction {
 
         ctx.setLootStartMs(0);
         ctx.setLootDeadlineMs(0);
+        int taskLeft = Microbot.getVarbitPlayerValue(VarPlayerID.SLAYER_COUNT);
+        if (state.config().stopWhenTaskDone() && taskLeft <= 0) {
+            log.info("[cerberus] loot done — slayer task complete ({} left)", taskLeft);
+            ctx.setPhase(CerberusContext.Phase.TASK_DONE);
+            return "task-done";
+        }
         int prayer = CerberusSupplies.totalPrayerPoints();
         int hp = CerberusSupplies.totalHitpoints();
         boolean resupply = CerberusSupplies.needsResupply(state.config());

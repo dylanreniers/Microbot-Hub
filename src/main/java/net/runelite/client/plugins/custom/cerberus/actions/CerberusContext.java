@@ -33,8 +33,9 @@ public class CerberusContext {
      * in the lair, fighting or waiting for her respawn. LOOT: she just died. RESTOCK: Ferox trip and back
      * into a free lair. STOPPED: a trip step failed; nothing runs until the plugin is restarted. RESETTING:
      * no-ghosts strategy — she dropped below 400 HP too early, walking out over the flames to reset her.
+     * TASK_DONE: the slayer task is finished — Ferox, log out, stop the plugin.
      */
-    public enum Phase {STARTING, FIGHT, LOOT, RESTOCK, STOPPED, RESETTING}
+    public enum Phase {STARTING, FIGHT, LOOT, RESTOCK, STOPPED, RESETTING, TASK_DONE}
 
     /** Which hit of the triple attack we're praying against. MAGIC is also the pre-pray before it. */
     public enum TripleStage {NONE, MAGIC, MISSILES, MELEE}
@@ -108,6 +109,9 @@ public class CerberusContext {
     /** Game tick of the last eat/drink, so the next one waits until this one has registered. */
     private volatile int lastSustainTick = -100;
 
+    /** Game tick the special attack orb was last clicked. */
+    private volatile int lastSpecClickTick = -100;
+
     /** Set when the fight ends so the pipeline drops prayers off the client thread. */
     private volatile boolean prayersOffPending;
 
@@ -171,6 +175,7 @@ public class CerberusContext {
         lootDeadlineMs = 0;
         prayersOffPending = false;
         lastSustainTick = -100;
+        lastSpecClickTick = -100;
         synchronized (this) {
             lastClickTick = -1;
         }
