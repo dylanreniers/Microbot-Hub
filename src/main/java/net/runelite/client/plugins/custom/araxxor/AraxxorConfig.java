@@ -89,6 +89,47 @@ public interface AraxxorConfig extends Config {
         }
     }
 
+    enum Mode {
+        AUTO("Auto (whole kill)"),
+        ASSISTED("Assisted (dodges only)");
+
+        private final String label;
+
+        Mode(String label) {
+            this.label = label;
+        }
+
+        @Override
+        public String toString() {
+            return label;
+        }
+    }
+
+    // ---- Mode ----
+
+    @ConfigItem(
+            keyName = "mode",
+            name = "Mode",
+            description = "Auto: the whole kill and the trips. Assisted: you fight; the plugin only steps off an "
+                    + "Acid Splatter about to land on you and walks the Acid Drip line (then attacks Araxxor again "
+                    + "if you were attacking him). No prayers, food, gear or trips in assisted mode.",
+            position = 0
+    )
+    default Mode mode() {
+        return Mode.AUTO;
+    }
+
+    @ConfigItem(
+            keyName = "showSpecialCountdown",
+            name = "Show special countdown",
+            description = "Above your character: which special comes next and in how many ticks "
+                    + "(Acid Ball in big orange text), and the Acid Ball's path while it rolls.",
+            position = 1
+    )
+    default boolean showSpecialCountdown() {
+        return true;
+    }
+
     // ---- Setups ----
 
     @ConfigSection(name = "Setups", description = "Inventory setups", position = 0)

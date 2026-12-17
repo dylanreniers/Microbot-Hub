@@ -102,9 +102,16 @@ public class AraxxorScript extends AbstractScript {
     private void pass() {
         logEvents();
         applyMouseSettings();
+        boolean assisted = assisted();
         // In the fight run is ours: auto-run (Script.run()) turned it back on 2-3 ticks after every Acid Drip
         // run-off, so the drip line was run at 2 pools a tick (2026-12-08 21:38 recorder, VARP 173).
-        Microbot.enableAutoRunOn = autoRunBefore && context.getPhase() != AraxxorContext.Phase.FIGHT;
+        boolean fighting = assisted ? context.getBoss() != null : context.getPhase() == AraxxorContext.Phase.FIGHT;
+        Microbot.enableAutoRunOn = autoRunBefore && !fighting;
+        if (assisted) {
+            // The player fights; we only dodge. No phases, trips or post-kill.
+            fight.assistTick();
+            return;
+        }
         switch (context.getPhase()) {
             case STARTING:
                 resolveSetups();
@@ -212,12 +219,19 @@ public class AraxxorScript extends AbstractScript {
         Rs2AntibanSettings.simulateMistakes = true;
         Rs2AntibanSettings.simulateFatigue = true;
         Microbot.enableAutoRunOn = autoRunBefore;
-        Rs2Prayer.disableAllPrayers();
+        if (!assisted()) {
+            Rs2Prayer.disableAllPrayers(); // assisted: the player's prayers, not ours to turn off mid-fight
+        }
         context.reset();
     }
 
+    private boolean assisted() {
+        return config.mode() == AraxxorConfig.Mode.ASSISTED;
+    }
+
+    /** Assisted: always direct clicks — a natural-mouse move would fight the player's own mouse. */
     private void applyMouseSettings() {
-        boolean direct = config.mouseStyle() == AraxxorConfig.MouseStyle.DIRECT;
+        boolean direct = assisted() || config.mouseStyle() == AraxxorConfig.MouseStyle.DIRECT;
         AraxxorHelpers.setDirectMouse(direct);
         if (!direct) {
             Rs2Antiban.setActivityIntensity(ActivityIntensity.EXTREME);

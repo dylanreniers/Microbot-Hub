@@ -64,7 +64,7 @@ import java.util.Set;
 @UnderDevelopment
 public class AraxxorPlugin extends Plugin {
 
-    public static final String version = "1.8.3";
+    public static final String version = "1.9.0";
 
     @Inject
     private Client client;
@@ -74,6 +74,8 @@ public class AraxxorPlugin extends Plugin {
     private OverlayManager overlayManager;
     @Inject
     private AraxxorOverlay overlay;
+    @Inject
+    private AraxxorSpecialOverlay specialOverlay;
 
     @Provides
     AraxxorConfig provideConfig(ConfigManager configManager) {
@@ -87,12 +89,14 @@ public class AraxxorPlugin extends Plugin {
     @Override
     protected void startUp() {
         overlayManager.add(overlay);
+        overlayManager.add(specialOverlay);
         script.run();
     }
 
     @Override
     protected void shutDown() {
         overlayManager.remove(overlay);
+        overlayManager.remove(specialOverlay);
         script.shutdown();
     }
 
@@ -237,19 +241,21 @@ public class AraxxorPlugin extends Plugin {
             switch (animation) {
                 case AraxxorConstants.ANIM_MELEE:
                 case AraxxorConstants.ANIM_RANGED_MAGIC:
+                    ctx.setBossAttackTick(client.getTickCount());
                     ctx.setRegularAttackCount(ctx.getRegularAttackCount() + 1);
                     record("boss regular attack #" + ctx.getRegularAttackCount());
                     break;
                 case AraxxorConstants.ANIM_ACID_DRIP:
-                    ctx.setRegularAttackCount(0);
+                    onSpecial();
                     ctx.setAcidDripCastTick(client.getTickCount());
                     record("acid drip incoming");
                     break;
                 case AraxxorConstants.ANIM_ACID_SPLATTER:
+                    onSpecial();
                     record("acid splatter incoming");
                     break;
                 case AraxxorConstants.ANIM_ACID_BALL:
-                    ctx.setRegularAttackCount(0);
+                    onSpecial();
                     onAcidBallCast();
                     break;
                 case AraxxorConstants.ANIM_ENRAGE_1:
@@ -273,6 +279,14 @@ public class AraxxorPlugin extends Plugin {
             ctx.setRupturaExplodeTick(client.getTickCount());
             record("ruptura exploding at " + SceneTile.of(event.getActor().getLocalLocation()));
         }
+    }
+
+    /** A special replaces his attack and restarts the count to the next one (the special countdown). */
+    private void onSpecial() {
+        AraxxorContext ctx = ctx();
+        ctx.setBossAttackTick(client.getTickCount());
+        ctx.setLastSpecialTick(client.getTickCount());
+        ctx.setRegularAttackCount(0);
     }
 
     /**

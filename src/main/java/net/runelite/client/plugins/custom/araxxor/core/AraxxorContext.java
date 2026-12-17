@@ -3,6 +3,7 @@ package net.runelite.client.plugins.custom.araxxor.core;
 import lombok.Getter;
 import lombok.Setter;
 import net.runelite.api.NPC;
+import net.runelite.client.plugins.custom.araxxor.constants.AraxxorConstants;
 import net.runelite.client.plugins.microbot.util.Rs2InventorySetup;
 
 import java.util.HashSet;
@@ -81,6 +82,11 @@ public class AraxxorContext {
     private volatile int acidDripUntilTick = -1;
     /** Tick Araxxor started the Acid Drip animation; the drip lands ~4 ticks later. */
     private volatile int acidDripCastTick = -100;
+
+    // --- Specials ---
+    /** Tick of Araxxor's last attack animation (regular or special) and of his last special. */
+    private volatile int bossAttackTick = -100;
+    private volatile int lastSpecialTick = -100;
 
     // --- Acid Ball ---
     private volatile int regularAttackCount = 0;
@@ -181,6 +187,104 @@ public class AraxxorContext {
         return tick <= acidBallUntilTick;
     }
 
+    /** The special a fight uses, set by its first araxyte: mirrorback, ruptura, acidic. */
+    public enum Special {
+        ACID_SPLATTER("Acid Splatter"),
+        ACID_DRIP("Acid Drip"),
+        ACID_BALL("Acid Ball");
+
+        private final String label;
+
+        Special(String label) {
+            this.label = label;
+        }
+
+        @Override
+        public String toString() {
+            return label;
+        }
+    }
+
+    /** This fight's special: from the first araxyte, before any hatch from the egg that hatches first; null if unknown. */
+    public Special special() {
+        Integer first = firstHatchId;
+        if (first == null) {
+            Map.Entry<SceneTile, Integer> egg = nextEgg();
+            first = egg == null ? null : egg.getValue();
+        }
+        if (first == null) {
+            return null;
+        }
+        switch (first) {
+            case AraxxorConstants.MIRRORBACK_ID:
+            case AraxxorConstants.EGG_WHITE_ID:
+                return Special.ACID_SPLATTER;
+            case AraxxorConstants.RUPTURA_ID:
+            case AraxxorConstants.EGG_RED_ID:
+                return Special.ACID_DRIP;
+            case AraxxorConstants.ACIDIC_ID:
+            case AraxxorConstants.EGG_GREEN_ID:
+                return Special.ACID_BALL;
+            default:
+                return null;
+        }
+    }
+
+    /**
+     * Ticks until the next special (0 = due now), or -1 when unknown (no attack seen yet, enraged: he only
+     * cleaves). A hatch since the last special is the firm clock (special 21 ticks later); otherwise count his
+     * attacks: the special is the 7th, 6 ticks after the 6th regular one.
+     */
+    public int ticksToSpecial(int tick) {
+        if (boss == null || enraged || dying) {
+            return -1;
+        }
+        int hatch = lastHatchTick;
+        if (hatch > lastSpecialTick && hatch > 0) {
+            return Math.max(0, hatch + AraxxorConstants.SPECIAL_AFTER_HATCH_TICKS - tick);
+        }
+        int attack = bossAttackTick;
+        int count = regularAttackCount;
+        if (attack < 0 || count > AraxxorConstants.REGULAR_ATTACKS_PER_SPECIAL) {
+            return -1;
+        }
+        int due = attack + (AraxxorConstants.REGULAR_ATTACKS_PER_SPECIAL + 1 - count) * AraxxorConstants.BOSS_ATTACK_TICKS;
+        return Math.max(0, due - tick);
+    }
+
+    /** Eggs hatch clockwise, the first one south-east: start the clockwise search just above SE (-45). */
+    private static final double FIRST_HATCH_FROM_DEGREES = -22.5;
+
+    /**
+     * The egg that hatches next: they hatch clockwise round the lair, the first one south-east (2026-12-08:
+     * SE, S, SW, W, NW, N, NE — one every 42 ticks). Null until the egg ring is known.
+     */
+    public Map.Entry<SceneTile, Integer> nextEgg() {
+        SceneTile middle = eggRingMiddle();
+        if (middle == null) {
+            return null;
+        }
+        SceneTile last = lastHatchTile;
+        double from = last != null ? degrees(middle, last) : FIRST_HATCH_FROM_DEGREES;
+        Map.Entry<SceneTile, Integer> best = null;
+        double bestTurn = Double.MAX_VALUE;
+        for (Map.Entry<SceneTile, Integer> egg : eggs.entrySet()) {
+            double turn = ((from - degrees(middle, egg.getKey())) % 360 + 360) % 360; // clockwise
+            if (turn == 0) {
+                turn = 360;
+            }
+            if (turn < bestTurn) {
+                bestTurn = turn;
+                best = egg;
+            }
+        }
+        return best;
+    }
+
+    private static double degrees(SceneTile from, SceneTile to) {
+        return Math.toDegrees(Math.atan2(to.getY() - from.getY(), to.getX() - from.getX()));
+    }
+
     /** Clears everything tied to one Araxxor fight. Pools stay: they outlive the kill in the same lair. */
     public void resetFight() {
         boss = null;
@@ -207,6 +311,8 @@ public class AraxxorContext {
         acidBallUntilTick = -1;
         acidBallCastTick = -100;
         regularAttackCount = 0;
+        bossAttackTick = -100;
+        lastSpecialTick = -100;
         cleaveTick = -100;
         cleaveTiles = new HashSet<>();
     }

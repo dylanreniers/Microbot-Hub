@@ -71,6 +71,11 @@ public final class AraxxorConstants {
     public static final int ACID_BALL_REACH = 25;
     /** Fallback expiry if the ball's despawn is missed (it rolled for ~6-10 ticks in the recordings). */
     public static final int ACID_BALL_MAX_TICKS = 14;
+    /** Specials: every 7th attack (6 regular attacks, 6 ticks apart, then the special) — 42 ticks apart... */
+    public static final int BOSS_ATTACK_TICKS = 6;
+    public static final int REGULAR_ATTACKS_PER_SPECIAL = 6;
+    /** ...and an egg hatches 21 ticks before each one (recorder 2026-11-27: hatches T93/135, specials T114/156). */
+    public static final int SPECIAL_AFTER_HATCH_TICKS = 21;
     /** Marks each tile of a death splatter (acidic araxyte, acid ball) ~4 ticks before the pools form. */
     public static final int SPLATTER_WARNING_GFX = 2923;
     public static final int SPLATTER_WARNING_TICKS = 6;

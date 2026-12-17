@@ -149,8 +149,6 @@ public class AraxxorFight {
     /** Araxyte side: only move round him when it gets us at least this much closer to the egg/araxyte. */
     private static final int REPOSITION_MIN_GAIN = 3;
     private static final int REPOSITION_COOLDOWN_TICKS = 8;
-    /** Eggs hatch clockwise, the first one south-east: start the clockwise search just above SE (-45). */
-    private static final double FIRST_HATCH_FROM_DEGREES = -22.5;
 
     private static final Skill[] MELEE_STATS = {Skill.ATTACK, Skill.STRENGTH, Skill.DEFENCE};
     private static final Rs2Thrall[] GHOSTS_STRONGEST_FIRST = {
@@ -245,6 +243,13 @@ public class AraxxorFight {
     private int enrageWalkShout = -100;
     private int enrageAttackShout = -100;
     private SceneTile enrageTargetTile = null;
+    // assisted mode
+    /** This pass is an assisted one (the player fights; we only dodge). */
+    private boolean assisted;
+    /** The player was attacking Araxxor when our dodge started: attack him again once it's done. */
+    private boolean assistWasAttacking;
+    /** Our splatter step is walking: attack again once we stand on a clean tile. */
+    private boolean assistReattackPending;
 
     public AraxxorFight(AraxxorContext ctx, AraxxorConfig config) {
         this.ctx = ctx;
@@ -283,10 +288,13 @@ public class AraxxorFight {
         ballDodgeCast = -100;
         stuckUntil.clear();
         escapeTarget = null;
+        assistWasAttacking = false;
+        assistReattackPending = false;
     }
 
     /** One pass; at most one click per game tick. */
     public void tick() {
+        assisted = false;
         slowSteps.setLength(0);
         stepStartMs = System.currentTimeMillis();
         int tick = AraxxorHelpers.tick();
@@ -309,6 +317,77 @@ public class AraxxorFight {
         if (result == CLICKED) {
             lastClickTick = tick;
         }
+    }
+
+    /**
+     * Assisted mode: the player fights, we only dodge — at most one click per game tick:
+     * <ol>
+     *   <li>Acid Drip: run off, walk the drip line a tick before it lands, attack again at its end</li>
+     *   <li>a splatter warning (Acid Splatter, acidic death) under us while standing still: step to the
+     *       nearest clean tile, attack again once there</li>
+     * </ol>
+     * The re-attacks only happen if the player was attacking Araxxor when the dodge started.
+     */
+    public void assistTick() {
+        assisted = true;
+        slowSteps.setLength(0);
+        int tick = AraxxorHelpers.tick();
+        if (tick == lastClickTick) {
+            return;
+        }
+        NPC boss = ctx.getBoss();
+        if (boss != fightBoss) {
+            fightBoss = boss;
+            resetFightState();
+        }
+        SceneTile player = AraxxorHelpers.playerTile();
+        SceneTile centre = ctx.getBossCentre();
+        if (boss == null || ctx.isDying() || player == null || centre == null) {
+            return;
+        }
+        blastCentre = rupturaBlastPending(tick) ? AraxxorHelpers.npcTile(ctx.getRuptura()) : null;
+        checkStuckWalk(tick);
+        Result result = assist(tick, boss, player, centre);
+        if (result == CLICKED) {
+            lastClickTick = tick;
+        }
+    }
+
+    private Result assist(int tick, NPC boss, SceneTile player, SceneTile centre) {
+        if (ctx.isEnraged()) {
+            return null; // no specials once enraged
+        }
+        int sinceDrip = tick - ctx.getAcidDripCastTick();
+        if (sinceDrip >= 0 && sinceDrip <= DRIP_LINE_LEAD && dripLineCast != ctx.getAcidDripCastTick()
+                && dripLineEnd == null) {
+            assistWasAttacking = AraxxorHelpers.isInteractingWith(boss); // before the run toggle / line click
+        }
+        Result r = acidDrip(tick, player, centre);
+        if (r != null) {
+            return r;
+        }
+        if (onSplatter(tick, player) && !Rs2Player.isMoving() && !walkPending(tick, player)) {
+            assistWasAttacking = AraxxorHelpers.isInteractingWith(boss);
+            r = stepToSafeTile("acid splatter", player, centre);
+            if (r == CLICKED) {
+                assistReattackPending = true;
+            }
+            return r;
+        }
+        if (assistReattackPending && !walkPending(tick, player) && !Rs2Player.isMoving()) {
+            assistReattackPending = false;
+            if (!isTileDangerous(player) && !AraxxorHelpers.isInteractingWith(boss)) {
+                log.info("[araxxor] assisted: splatter dodged at {} — attacking Araxxor again", player);
+                return attackAfterDodge(tick);
+            }
+        }
+        return null;
+    }
+
+    /** A live splatter warning (gfx 2923) on the tile: acid lands there in a few ticks. */
+    private boolean onSplatter(int tick, SceneTile tile) {
+        Integer until = ctx.getSplatterTiles().get(tile);
+        return until != null && tick <= until;
     }
 
     /** The steps of the last pass that took {@value #SLOW_STEP_MS}+ ms, e.g. "araxytes 120ms, potions 380ms". */
@@ -1158,6 +1237,20 @@ public class AraxxorFight {
             acidBallDodgeTick = tick;
             return dodgeAcidBall(player, centre);
         }
+        Result drip = acidDrip(tick, player, centre);
+        if (drip != null) {
+            return drip;
+        }
+        if (ctx.dangerTiles(tick, AraxxorConstants.CLEAVE_LAND_TICKS).contains(player)) {
+            if (!acidBallOwnsMovement(tick, player) && !walkPending(tick, player)) {
+                return stepToSafeTile("standing on danger", player, centre); // never eat first: step off
+            }
+        }
+        return null;
+    }
+
+    /** Acid Drip: run off at the cast, walk the line a tick before it lands, run back on after it. */
+    private Result acidDrip(int tick, SceneTile player, SceneTile centre) {
         int cast = ctx.getAcidDripCastTick();
         int sinceCast = tick - cast;
         boolean dripping = ctx.isAcidDripActive(tick);
@@ -1181,11 +1274,6 @@ public class AraxxorFight {
             restoreRun = false;
             Rs2Player.toggleRunEnergy(true);
             return CLICKED;
-        }
-        if (ctx.dangerTiles(tick, AraxxorConstants.CLEAVE_LAND_TICKS).contains(player)) {
-            if (!acidBallOwnsMovement(tick, player) && !walkPending(tick, player)) {
-                return stepToSafeTile("standing on danger", player, centre); // never eat first: step off
-            }
         }
         return null;
     }
@@ -1281,12 +1369,7 @@ public class AraxxorFight {
             dripFallback = false;
             needsReattack = true;
             log.info("[araxxor] acid drip fallback done — attacking Araxxor immediately!");
-            boolean attacked = AraxxorHelpers.attack(ctx.getBoss());
-            if (attacked) {
-                ctx.setLastAttackTick(tick);
-                needsReattack = false;
-            }
-            return CLICKED;
+            return attackAfterDodge(tick);
         }
         if (Rs2Player.isMoving() || tick - ctx.getLastMoveTick() <= 1) {
             return HOLD; // walking the line (or the click hasn't moved us yet)
@@ -1309,6 +1392,14 @@ public class AraxxorFight {
             Rs2Player.toggleRunEnergy(true);
         }
         log.info("[araxxor] acid drip line done at {} — attacking Araxxor immediately!", player);
+        return attackAfterDodge(tick);
+    }
+
+    /** Attack Araxxor straight after our dodge — in assisted mode only if the player was attacking him. */
+    private Result attackAfterDodge(int tick) {
+        if (assisted && !assistWasAttacking) {
+            return null;
+        }
         boolean attacked = AraxxorHelpers.attack(ctx.getBoss());
         if (attacked) {
             ctx.setLastAttackTick(tick);
@@ -1413,7 +1504,7 @@ public class AraxxorFight {
     private Result stepToSafeTile(String reason, SceneTile player, SceneTile centre) {
         Set<SceneTile> danger = danger(AraxxorHelpers.tick());
         danger.add(player);
-        NPC minion = ctx.isEnraged() ? null : shootableMinion();
+        NPC minion = ctx.isEnraged() || assisted ? null : shootableMinion();
         SceneTile target = AraxxorHelpers.findTile(player, SEARCH_RADIUS, danger,
                 tile -> AraxxorHelpers.distanceToBoss(tile, centre) >= 1,
                 Comparator.<SceneTile>comparingInt(tile -> minion == null
@@ -1852,34 +1943,8 @@ public class AraxxorFight {
         return wanted ? egg.getKey() : null;
     }
 
-    /**
-     * The egg that hatches next: they hatch clockwise round the lair, the first one south-east (2026-12-08:
-     * SE, S, SW, W, NW, N, NE — one every 42 ticks). Null until the egg ring is known.
-     */
     private Map.Entry<SceneTile, Integer> nextEgg() {
-        SceneTile middle = ctx.eggRingMiddle();
-        if (middle == null) {
-            return null;
-        }
-        SceneTile last = ctx.getLastHatchTile();
-        double from = last != null ? degrees(middle, last) : FIRST_HATCH_FROM_DEGREES;
-        Map.Entry<SceneTile, Integer> best = null;
-        double bestTurn = Double.MAX_VALUE;
-        for (Map.Entry<SceneTile, Integer> egg : ctx.getEggs().entrySet()) {
-            double turn = ((from - degrees(middle, egg.getKey())) % 360 + 360) % 360; // clockwise
-            if (turn == 0) {
-                turn = 360;
-            }
-            if (turn < bestTurn) {
-                bestTurn = turn;
-                best = egg;
-            }
-        }
-        return best;
-    }
-
-    private static double degrees(SceneTile from, SceneTile to) {
-        return Math.toDegrees(Math.atan2(to.getY() - from.getY(), to.getX() - from.getX()));
+        return ctx.nextEgg();
     }
 
     private static boolean alive(NPC npc) {
